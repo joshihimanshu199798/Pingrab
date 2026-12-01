@@ -1,36 +1,91 @@
 import {
   CachedSearchEntry,
   DownloadHistoryEntry,
+  FeedFilterConfig,
+  LocalStashBackup,
   PinItem,
   RecentSearchEntry,
   SearchMeta,
   SmartCollection,
   UserSettings,
 } from '../types/pin';
+import {
+  getDailyWallpaperConfig,
+  saveDailyWallpaperConfig,
+} from './dailyRotationService';
+import {
+  getAllSavedStudioEdits,
+  getFavoriteDualPairs,
+  getOledCrushPreferences,
+  getStudioLibraryEdits,
+  saveAllStudioEdits,
+  saveAllStudioLibraryEdits,
+  saveFavoriteDualPairs,
+  saveOledCrushPreferences,
+} from './localPersistenceService';
+import { resolveCategoryForQuery } from './previewPinGenerator';
 
 const RECENT_SEARCHES_KEY = 'pingrab_recent_searches_v2';
 const SEARCH_CACHE_KEY = 'pingrab_search_cache_v2';
 const FAVORITE_WALLPAPERS_KEY = 'pingrab_favorite_wallpapers_v1';
 const SMART_COLLECTIONS_KEY = 'pingrab_collections_v1';
 const RECENTLY_VIEWED_KEY = 'pingrab_recently_viewed_v1';
+const SEEN_WALLPAPER_IDS_KEY = 'pingrab_seen_wallpaper_ids_v1';
 const DOWNLOAD_HISTORY_KEY = 'pingrab_download_history_v1';
 const USER_SETTINGS_KEY = 'pingrab_user_settings_v1';
+const FEED_FILTER_CONFIG_KEY = 'pingrab_feed_filter_config_v1';
 
 const MAX_RECENT_SEARCHES = 15;
 const MAX_CACHED_QUERIES = 18;
 const MAX_PINS_PER_CACHE_ENTRY = 100;
 const MAX_FAVORITE_WALLPAPERS = 250;
 const MAX_RECENTLY_VIEWED = 60;
+const MAX_SEEN_WALLPAPER_IDS = 400;
 const MAX_DOWNLOAD_HISTORY = 100;
 const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
+const BOTANICAL_DEFAULT_MIGRATED_KEY = 'pingrab_botanical_default_v1';
+
 export const DEFAULT_USER_SETTINGS: UserSettings = {
-  themeVariant: 'amoled',
-  accentColor: '#D91B42',
+  themeVariant: 'light',
+  accentColor: '#C86D51',
+  dynamicWallpaperAccent: true,
   gridDensity: 'compact',
+  deviceProfileId: 'fhd-plus',
+  deviceWidth: 1080,
+  deviceHeight: 2400,
+  defaultPreviewMode: 'clean',
+  downloadFormat: 'png-lossless',
+  smartFilename: true,
   hapticsEnabled: true,
   preferOriginalQuality: true,
   skipDuplicateDownloads: false,
+};
+
+export const DEFAULT_FEED_FILTER_CONFIG: FeedFilterConfig = {
+  cleanFeedEnabled: true,
+  mobilePortraitRatioMax: 0.74,
+  blockedDomains: ['amazon', 'flipkart', 'myntra', 'temu', 'shutterstock'],
+  blockedKeywords: [
+    'ai generated',
+    'ai art',
+    'midjourney',
+    'stable diffusion',
+    'dall-e',
+    'dalle',
+    'stock photo',
+    'watermark',
+    'shutterstock',
+    'gettyimages',
+    'sponsored',
+    'shop now',
+    'buy now',
+    'for sale',
+    'discount',
+    'promo code',
+    'affiliate',
+    'product listing',
+  ],
 };
 
 function normalizeKey(query: string): string {
@@ -73,6 +128,60 @@ export function getTrueResolutionTier(
   if (maxDim >= 1920 || minDim >= 1080) return 'FHD';
   if (maxDim >= 1280 || minDim >= 720) return 'HD';
   return 'SD';
+}
+
+/**
+ * Detects whether a wallpaper qualifies for an AMOLED badge based on explicit metadata,
+ * pitch-black dominant color luminance, or AMOLED/OLED tags.
+ */
+export function isAmoledWallpaper(pin: PinItem): boolean {
+  if (pin.isAmoled) return true;
+  const text = `${pin.title || ''} ${(pin.tags || []).join(' ')}`.toLowerCase();
+  if (/\b(amoled|oled|true black|pitch black)\b/.test(text)) return true;
+
+  const hex = (pin.dominantColor || '').replace('#', '').trim();
+  if (/^[0-9a-f]{6}$/i.test(hex)) {
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return luminance <= 20;
+  }
+  return false;
+}
+
+/**
+ * Estimates AMOLED black percentage (0-100) for fast client-side sorting when pixel sampling
+ * hasn't run yet on offscreen images.
+ */
+export function estimatePinAmoledPercent(pin: PinItem): number {
+  if (typeof pin.amoledBlackPercent === 'number' && Number.isFinite(pin.amoledBlackPercent)) {
+    return Math.max(0, Math.min(100, Math.round(pin.amoledBlackPercent)));
+  }
+
+  const hex = (pin.dominantColor || '').replace('#', '').trim();
+  let lumScore = 0;
+  if (/^[0-9a-f]{6}$/i.test(hex)) {
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (lum <= 3) lumScore = 76;
+    else if (lum <= 10) lumScore = 62;
+    else if (lum <= 20) lumScore = 44;
+    else if (lum <= 38) lumScore = 24;
+    else lumScore = 8;
+  }
+
+  const text = `${pin.title || ''} ${(pin.tags || []).join(' ')}`.toLowerCase();
+  const keywordBoost = /\b(amoled|oled|pitch[- ]?black|true black)\b/.test(text)
+    ? 14
+    : /\b(obsidian|noir|dark|midnight|void|eclipse)\b/.test(text)
+      ? 6
+      : 0;
+  const flagBoost = pin.isAmoled ? 8 : 0;
+
+  return Math.max(0, Math.min(98, lumScore + keywordBoost + flagBoost));
 }
 
 /**
@@ -151,6 +260,13 @@ export function saveCachedSearch(
       sourceUrl: p.sourceUrl,
       isHdOriginal: p.isHdOriginal,
       tags: p.tags,
+      category: p.category,
+      isAmoled: p.isAmoled,
+      popularityScore: p.popularityScore,
+      dualPair:
+        p.dualPair && !p.dualPair.homeWallpaper.imageUrl.startsWith('data:')
+          ? p.dualPair
+          : undefined,
     }));
 
   if (storablePins.length === 0) {
@@ -462,14 +578,40 @@ export function findDuplicateSavedPins(pins: PinItem[]): Array<{
 }
 
 /**
- * Recently Viewed Wallpapers History
+ * Seen-Wallpaper Tracking (localStorage) & Recently Viewed History
  */
+export function getSeenWallpaperIds(): Set<string> {
+  const storedIds = safeReadJson<string[]>(SEEN_WALLPAPER_IDS_KEY, []);
+  const recentPins = getRecentlyViewedPins();
+  const ids = new Set<string>();
+  if (Array.isArray(storedIds)) {
+    for (const id of storedIds) {
+      if (typeof id === 'string' && id) ids.add(id);
+    }
+  }
+  for (const pin of recentPins) {
+    if (pin?.id) ids.add(pin.id);
+  }
+  return ids;
+}
+
+export function markWallpaperSeen(pinId?: string | null): void {
+  if (!pinId) return;
+  const existing = safeReadJson<string[]>(SEEN_WALLPAPER_IDS_KEY, []);
+  const filtered = Array.isArray(existing)
+    ? existing.filter((id) => typeof id === 'string' && id !== pinId)
+    : [];
+  const next = [pinId, ...filtered].slice(0, MAX_SEEN_WALLPAPER_IDS);
+  safeWriteJson(SEEN_WALLPAPER_IDS_KEY, next);
+}
+
 export function getRecentlyViewedPins(): PinItem[] {
   return safeReadJson<PinItem[]>(RECENTLY_VIEWED_KEY, []);
 }
 
 export function recordRecentlyViewedPin(pin: PinItem): PinItem[] {
   if (!pin || !pin.id) return getRecentlyViewedPins();
+  markWallpaperSeen(pin.id);
   const current = getRecentlyViewedPins().filter((item) => item.id !== pin.id);
   const updated = [{ ...pin, savedAt: Date.now() }, ...current].slice(0, MAX_RECENTLY_VIEWED);
   safeWriteJson(RECENTLY_VIEWED_KEY, updated);
@@ -478,6 +620,7 @@ export function recordRecentlyViewedPin(pin: PinItem): PinItem[] {
 
 export function clearRecentlyViewedPins(): PinItem[] {
   safeWriteJson(RECENTLY_VIEWED_KEY, []);
+  safeWriteJson(SEEN_WALLPAPER_IDS_KEY, []);
   return [];
 }
 
@@ -525,15 +668,208 @@ export function clearDownloadHistory(): DownloadHistoryEntry[] {
  */
 export function getUserSettings(): UserSettings {
   const saved = safeReadJson<Partial<UserSettings>>(USER_SETTINGS_KEY, {});
-  return {
+  const migrated = safeReadJson<boolean>(BOTANICAL_DEFAULT_MIGRATED_KEY, false);
+  if (!migrated) {
+    safeWriteJson(BOTANICAL_DEFAULT_MIGRATED_KEY, true);
+    const next: UserSettings = {
+      ...DEFAULT_USER_SETTINGS,
+      ...saved,
+      themeVariant: 'light',
+      accentColor: '#C86D51',
+    };
+    safeWriteJson(USER_SETTINGS_KEY, next);
+    return next;
+  }
+  const merged: UserSettings = {
     ...DEFAULT_USER_SETTINGS,
     ...saved,
   };
+  let shouldPersist = false;
+  if (
+    merged.themeVariant !== 'light' &&
+    merged.themeVariant !== 'dark-slate' &&
+    merged.themeVariant !== 'amoled' &&
+    merged.themeVariant !== 'system' &&
+    merged.themeVariant !== 'alpine-snow' &&
+    merged.themeVariant !== 'midnight-ridge' &&
+    merged.themeVariant !== 'nanda-devi'
+  ) {
+    merged.themeVariant = 'light';
+    shouldPersist = true;
+  }
+  if (
+    merged.accentColor === '#00F0FF' ||
+    merged.accentColor === '#4F46E5' ||
+    merged.accentColor === '#7C5CFA'
+  ) {
+    merged.accentColor = '#C86D51';
+    shouldPersist = true;
+  }
+  if (shouldPersist) {
+    safeWriteJson(USER_SETTINGS_KEY, merged);
+  }
+  return merged;
 }
 
 export function saveUserSettings(settings: UserSettings): UserSettings {
+  safeWriteJson(BOTANICAL_DEFAULT_MIGRATED_KEY, true);
   safeWriteJson(USER_SETTINGS_KEY, settings);
   return settings;
+}
+
+export interface LocalStorageUsageStats {
+  usedBytes: number;
+  quotaBytes: number;
+  usedPercent: number;
+  keyCount: number;
+}
+
+/**
+ * Measures real browser localStorage footprint across PinGrab keys.
+ */
+export function getLocalStorageUsageStats(): LocalStorageUsageStats {
+  const quotaBytes = 5 * 1024 * 1024; // Standard ~5MB browser localStorage budget
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { usedBytes: 0, quotaBytes, usedPercent: 0, keyCount: 0 };
+    }
+    let usedBytes = 0;
+    let keyCount = 0;
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const key = window.localStorage.key(i);
+      if (!key) continue;
+      const val = window.localStorage.getItem(key) || '';
+      usedBytes += (key.length + val.length) * 2; // UTF-16 code units in Web Storage
+      keyCount += 1;
+    }
+    const usedPercent = Math.min(100, Math.round((usedBytes / quotaBytes) * 1000) / 10);
+    return { usedBytes, quotaBytes, usedPercent, keyCount };
+  } catch {
+    return { usedBytes: 0, quotaBytes, usedPercent: 0, keyCount: 0 };
+  }
+}
+
+/**
+ * Wallpaper Relevance & Commercial/AI Feed Filter Config (persisted in localStorage)
+ */
+export function getFeedFilterConfig(): FeedFilterConfig {
+  const saved = safeReadJson<Partial<FeedFilterConfig>>(FEED_FILTER_CONFIG_KEY, {});
+  const blockedDomains =
+    Array.isArray(saved.blockedDomains) && saved.blockedDomains.length > 0
+      ? saved.blockedDomains.map((d) => String(d).trim().toLowerCase()).filter(Boolean)
+      : [...DEFAULT_FEED_FILTER_CONFIG.blockedDomains];
+  const blockedKeywords =
+    Array.isArray(saved.blockedKeywords) && saved.blockedKeywords.length > 0
+      ? saved.blockedKeywords.map((k) => String(k).trim().toLowerCase()).filter(Boolean)
+      : [...DEFAULT_FEED_FILTER_CONFIG.blockedKeywords];
+
+  const merged: FeedFilterConfig = {
+    cleanFeedEnabled:
+      typeof saved.cleanFeedEnabled === 'boolean'
+        ? saved.cleanFeedEnabled
+        : DEFAULT_FEED_FILTER_CONFIG.cleanFeedEnabled,
+    mobilePortraitRatioMax:
+      typeof saved.mobilePortraitRatioMax === 'number' &&
+      saved.mobilePortraitRatioMax > 0.4 &&
+      saved.mobilePortraitRatioMax <= 1.2
+        ? saved.mobilePortraitRatioMax
+        : DEFAULT_FEED_FILTER_CONFIG.mobilePortraitRatioMax,
+    blockedDomains,
+    blockedKeywords,
+  };
+
+  // Ensure config is materialized in localStorage on first read
+  if (typeof window !== 'undefined' && window.localStorage && !window.localStorage.getItem(FEED_FILTER_CONFIG_KEY)) {
+    safeWriteJson(FEED_FILTER_CONFIG_KEY, merged);
+  }
+  return merged;
+}
+
+export function saveFeedFilterConfig(config: FeedFilterConfig): FeedFilterConfig {
+  safeWriteJson(FEED_FILTER_CONFIG_KEY, config);
+  return config;
+}
+
+const DESKTOP_QUERY_PATTERN = /\b(desktop|16:9|ultrawide|4k monitor|laptop|macbook|pc wallpaper|widescreen|dual monitor)\b/i;
+
+export function filterWallpaperFeed(
+  pins: PinItem[],
+  config: FeedFilterConfig,
+  options?: {
+    query?: string;
+    isMobileCategory?: boolean;
+    allowLandscape?: boolean;
+  }
+): PinItem[] {
+  if (!pins.length) return pins;
+
+  const isDesktopQuery = options?.query ? DESKTOP_QUERY_PATTERN.test(options.query) : false;
+  const enforceMobilePortrait =
+    Boolean(options?.isMobileCategory ?? true) &&
+    !options?.allowLandscape &&
+    !isDesktopQuery;
+
+  const domains = config.blockedDomains;
+  const keywords = config.blockedKeywords;
+
+  const activeCategory = options?.query ? resolveCategoryForQuery(options.query) : null;
+
+  const domainAndAdFiltered = pins.filter((pin) => {
+    const urlCorpus = `${pin.sourceUrl || ''} ${pin.imageUrl || ''} ${pin.fallbackUrl || ''}`.toLowerCase();
+    const textCorpus = `${pin.title || ''} ${(pin.tags || []).join(' ')} ${pin.category || ''}`.toLowerCase();
+
+    // Always block commercial/product ad domains from localStorage config
+    if (domains.some((domain) => urlCorpus.includes(domain) || textCorpus.includes(domain))) {
+      return false;
+    }
+
+    // When Clean Feed (No AI / Ads) is enabled, exclude AI slop & commercial ad keywords
+    if (config.cleanFeedEnabled) {
+      if (keywords.some((kw) => textCorpus.includes(kw) || urlCorpus.includes(kw))) {
+        return false;
+      }
+    }
+
+    // Strict cross-category noise exclusion when a category pill is active
+    if (activeCategory && activeCategory.excludeKeywords.length > 0) {
+      if (activeCategory.excludeKeywords.some((bad) => textCorpus.includes(bad))) {
+        return false;
+      }
+    }
+
+    return true;
+  });
+
+  // Strict category relevance filtering when a known category pill is active
+  let categoryFiltered = domainAndAdFiltered;
+  if (activeCategory) {
+    const strictMatches = domainAndAdFiltered.filter((pin) => {
+      if (pin.category && pin.category === activeCategory.id) return true;
+      const corpus = `${pin.title || ''} ${(pin.tags || []).join(' ')}`.toLowerCase();
+      if (activeCategory.includeKeywords.some((kw) => corpus.includes(kw))) return true;
+      // For AMOLED Dark category, also allow pins whose measured dominantColor is true pitch-black
+      if (activeCategory.isAmoled && isAmoledWallpaper(pin)) return true;
+      return false;
+    });
+    if (strictMatches.length >= 6) {
+      categoryFiltered = strictMatches;
+    }
+  }
+
+  if (!enforceMobilePortrait) {
+    return categoryFiltered;
+  }
+
+  // Strictly enforce portrait mobile wallpaper aspect ratio (9:20 to ~2:3, rejecting square & landscape)
+  const effectiveMaxRatio = Math.min(config.mobilePortraitRatioMax || 0.74, 0.74);
+  const portraitFiltered = categoryFiltered.filter((pin) => {
+    if (!pin.width || !pin.height || pin.width <= 0 || pin.height <= 0) return true;
+    const ratio = pin.width / pin.height;
+    return ratio <= effectiveMaxRatio;
+  });
+
+  // Never let landscape/square slip in when we have portrait cards; only fall back if strictly empty
+  return portraitFiltered.length > 0 ? portraitFiltered : categoryFiltered;
 }
 
 export function formatRelativeTime(timestamp: number): string {
@@ -545,4 +881,127 @@ export function formatRelativeTime(timestamp: number): string {
   if (diffHr < 24) return `${diffHr}h ago`;
   const diffDay = Math.floor(diffHr / 24);
   return `${diffDay}d ago`;
+}
+
+/**
+ * Local Stash JSON Export / Import (includes Favorites, Collections, Settings, Clean Feed & Daily Auto-Rotation)
+ */
+export function buildLocalStashBackup(): LocalStashBackup {
+  return {
+    version: 4,
+    exportedAt: Date.now(),
+    favorites: getFavoritePins(),
+    collections: getSmartCollections(),
+    userSettings: getUserSettings(),
+    feedFilterConfig: getFeedFilterConfig(),
+    dailyWallpaper: getDailyWallpaperConfig(),
+    favoriteDualPairs: getFavoriteDualPairs(),
+    oledCrushPrefs: getOledCrushPreferences(),
+    savedStudioEdits: getAllSavedStudioEdits(),
+    studioLibraryEdits: getStudioLibraryEdits(),
+  };
+}
+
+export function importLocalStashBackup(rawJson: string): {
+  favorites: PinItem[];
+  collections: SmartCollection[];
+  studioLibraryEdits: ReturnType<typeof getStudioLibraryEdits>;
+  userSettings: UserSettings;
+  feedFilterConfig: FeedFilterConfig;
+  dailyWallpaper: ReturnType<typeof getDailyWallpaperConfig>;
+  importedCount: number;
+} {
+  const parsed = JSON.parse(rawJson) as Partial<LocalStashBackup>;
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Invalid PinGrab stash JSON file.');
+  }
+
+  // Merge Favorites without duplicating IDs
+  const existingFavs = getFavoritePins();
+  const existingFavIds = new Set(existingFavs.map((p) => p.id));
+  const incomingFavs = Array.isArray(parsed.favorites)
+    ? parsed.favorites.filter(
+        (p): p is PinItem =>
+          Boolean(p && typeof p.id === 'string' && typeof p.imageUrl === 'string')
+      )
+    : [];
+  const mergedFavs = [
+    ...incomingFavs.filter((p) => !existingFavIds.has(p.id)),
+    ...existingFavs,
+  ].slice(0, MAX_FAVORITE_WALLPAPERS);
+  safeWriteJson(FAVORITE_WALLPAPERS_KEY, mergedFavs);
+
+  // Merge Smart Collections
+  const existingCols = getSmartCollections();
+  const existingColIds = new Set(existingCols.map((c) => c.id));
+  const incomingCols = Array.isArray(parsed.collections)
+    ? parsed.collections.filter(
+        (c): c is SmartCollection =>
+          Boolean(c && typeof c.id === 'string' && typeof c.name === 'string')
+      )
+    : [];
+  const mergedCols = [
+    ...incomingCols.filter((c) => !existingColIds.has(c.id)),
+    ...existingCols,
+  ];
+  safeWriteJson(SMART_COLLECTIONS_KEY, mergedCols);
+
+  const nextSettings = parsed.userSettings
+    ? saveUserSettings({ ...getUserSettings(), ...parsed.userSettings })
+    : getUserSettings();
+
+  const nextFeedConfig = parsed.feedFilterConfig
+    ? saveFeedFilterConfig({ ...getFeedFilterConfig(), ...parsed.feedFilterConfig })
+    : getFeedFilterConfig();
+
+  const nextDaily = parsed.dailyWallpaper
+    ? saveDailyWallpaperConfig({ ...getDailyWallpaperConfig(), ...parsed.dailyWallpaper })
+    : getDailyWallpaperConfig();
+
+  if (Array.isArray(parsed.favoriteDualPairs)) {
+    const existingPairs = getFavoriteDualPairs();
+    const existingIds = new Set(existingPairs.map((p) => p.pairId));
+    saveFavoriteDualPairs([
+      ...parsed.favoriteDualPairs.filter((p) => p && typeof p.pairId === 'string' && !existingIds.has(p.pairId)),
+      ...existingPairs,
+    ]);
+  }
+
+  if (parsed.oledCrushPrefs && typeof parsed.oledCrushPrefs === 'object') {
+    const current = getOledCrushPreferences();
+    saveOledCrushPreferences({
+      defaultEnabled: Boolean(parsed.oledCrushPrefs.defaultEnabled ?? current.defaultEnabled),
+      byPinId: {
+        ...current.byPinId,
+        ...(parsed.oledCrushPrefs.byPinId || {}),
+      },
+    });
+  }
+
+  if (parsed.savedStudioEdits && typeof parsed.savedStudioEdits === 'object') {
+    saveAllStudioEdits({
+      ...getAllSavedStudioEdits(),
+      ...parsed.savedStudioEdits,
+    });
+  }
+
+  let nextStudioLibraryEdits = getStudioLibraryEdits();
+  if (Array.isArray(parsed.studioLibraryEdits)) {
+    const existingIds = new Set(nextStudioLibraryEdits.map((e) => e.id));
+    const mergedStudioEdits = [
+      ...parsed.studioLibraryEdits.filter((e) => e && typeof e.id === 'string' && !existingIds.has(e.id)),
+      ...nextStudioLibraryEdits,
+    ];
+    nextStudioLibraryEdits = saveAllStudioLibraryEdits(mergedStudioEdits);
+  }
+
+  return {
+    favorites: mergedFavs,
+    collections: mergedCols,
+    studioLibraryEdits: nextStudioLibraryEdits,
+    userSettings: nextSettings,
+    feedFilterConfig: nextFeedConfig,
+    dailyWallpaper: nextDaily,
+    importedCount: incomingFavs.length + incomingCols.length,
+  };
 }

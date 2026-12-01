@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import express, { Request as ExpressRequest, Response as ExpressResponse } from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GET as searchHandler } from './api/search.ts';
 import { GET as downloadHandler } from './api/download.ts';
+import { GET as redditHandler } from './api/reddit.ts';
 import { POST as tagsHandler } from './api/tags.ts';
 import { POST as aiVisionHandler } from './api/ai-vision.ts';
 
@@ -56,6 +58,7 @@ async function startServer() {
   // Keyless search, high-res download proxy, ML visual tagger, and AI visual intelligence endpoints
   app.get('/api/search', (req, res) => void pipeWebHandler(req, res, searchHandler));
   app.get('/api/download', (req, res) => void pipeWebHandler(req, res, downloadHandler));
+  app.get('/api/reddit', (req, res) => void pipeWebHandler(req, res, redditHandler));
   app.post('/api/tags', (req, res) => void pipeWebHandler(req, res, tagsHandler));
   app.post('/api/ai-vision', (req, res) => void pipeWebHandler(req, res, aiVisionHandler));
 
@@ -64,13 +67,21 @@ async function startServer() {
     app.use(express.static(publicDir));
   }
 
+  const httpServer = http.createServer(app);
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
   if (!isProd || !fs.existsSync(distDir)) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: {
+          server: httpServer,
+        },
+        watch: null,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -81,7 +92,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`PinGrab 2.0 server listening on http://0.0.0.0:${port}`);
   });
 }

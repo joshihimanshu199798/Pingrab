@@ -6,6 +6,13 @@ interface PinterestImageVariant {
   height?: number;
 }
 
+interface PinterestVideoVariant {
+  url?: string;
+  width?: number;
+  height?: number;
+  duration?: number;
+}
+
 interface PinterestRawItem {
   id?: string;
   title?: string;
@@ -13,6 +20,18 @@ interface PinterestRawItem {
   description?: string;
   dominant_color?: string;
   is_promoted?: boolean;
+  videos?: {
+    video_list?: Record<string, PinterestVideoVariant | undefined>;
+  };
+  story_pin_data?: {
+    pages?: Array<{
+      blocks?: Array<{
+        video?: {
+          video_list?: Record<string, PinterestVideoVariant | undefined>;
+        };
+      }>;
+    }>;
+  };
   images?: {
     orig?: PinterestImageVariant;
     '736x'?: PinterestImageVariant;
@@ -32,6 +51,9 @@ export interface NormalizedPin {
   height: number;
   dominantColor: string;
   sourceUrl: string;
+  mediaType?: 'image' | 'video';
+  videoUrl?: string;
+  videoDuration?: number;
 }
 
 interface PinterestSession {
@@ -69,6 +91,23 @@ const DOMINANT_PALETTE_SWATCHES = [
 
 // Rate-limit circuit breaker for primary Pinterest endpoint
 let pinterestRateLimitedUntil = 0;
+
+const DESKTOP_QUERY_RE =
+  /\b(desktop|16:9|ultrawide|4k monitor|laptop|macbook|pc wallpaper|widescreen|dual monitor)\b/i;
+
+function isDesktopOrientedQuery(query: string): boolean {
+  return DESKTOP_QUERY_RE.test(query);
+}
+
+/**
+ * Enforces portrait-only mobile wallpaper proportions (9:20 = 0.45 through 9:16 = 0.5625 up to ~2:3 = 0.74).
+ * Rejects square (1:1) and landscape (> 1.0) images from vertical mobile feeds.
+ */
+function isPortraitMobileDimensions(width?: number, height?: number): boolean {
+  if (!width || !height || width <= 0 || height <= 0) return true;
+  if (Math.max(width, height) < 640) return false;
+  return width / height <= 0.74;
+}
 
 /**
  * Rewrites any i.pinimg.com thumbnail path (/236x/, /474x/, /564x/, /736x/, /1200x/) to /originals/
@@ -543,10 +582,16 @@ async function fetchPinterestPage(
     return { pins: [], bookmark: null, source: 'pinterest-rate-limited', rateLimited: true };
   }
 
+  const isDesktop = isDesktopOrientedQuery(cleanQuery);
+  const structuredQuery =
+    !isDesktop && !/wallpaper|phone|iphone|lockscreen|vertical|9:16/i.test(cleanQuery)
+      ? `${cleanQuery} vertical phone wallpaper`
+      : cleanQuery;
+
   const runRequest = async (session: PinterestSession): Promise<Response> => {
-    const sourceUrl = `/search/pins/?q=${encodeURIComponent(cleanQuery)}`;
+    const sourceUrl = `/search/pins/?q=${encodeURIComponent(structuredQuery)}`;
     const options: Record<string, unknown> = {
-      query: cleanQuery,
+      query: structuredQuery,
       scope: 'pins',
       page_size: pageSize,
     };
@@ -612,16 +657,21 @@ async function fetchPinterestPage(
     const nextBookmark = json?.resource_response?.bookmark || null;
 
     const pins = rawResults
-      .filter(
-        (item) =>
-          !item?.is_promoted &&
-          Boolean(
-            item?.images?.orig?.url ||
-              item?.images?.['736x']?.url ||
-              item?.images?.['564x']?.url ||
-              item?.images?.['474x']?.url
-          )
-      )
+      .filter((item) => {
+        if (item?.is_promoted) return false;
+        const candidate =
+          item?.images?.orig ||
+          item?.images?.['736x'] ||
+          item?.images?.['564x'] ||
+          item?.images?.['474x'];
+        if (!candidate?.url) return false;
+        if (!isDesktop && candidate.width && candidate.height) {
+          if (!isPortraitMobileDimensions(candidate.width, candidate.height)) {
+            return false;
+          }
+        }
+        return true;
+      })
       .map((item) => {
         const bestVariant =
           item.images?.orig ||
@@ -641,6 +691,33 @@ async function fetchPinterestPage(
           .replace(/\s+/g, ' ')
           .trim();
 
+        const videoList =
+          item.videos?.video_list ||
+          item.story_pin_data?.pages?.[0]?.blocks?.find((b) => b.video?.video_list)?.video
+            ?.video_list;
+        let extractedVideoUrl: string | undefined;
+        let extractedVideoDuration: number | undefined;
+        if (videoList) {
+          const priorityKeys = ['V_720P', 'V_EXP7', 'V_EXP6', 'V_EXP5', 'V_EXP4', 'V_480P'];
+          for (const key of priorityKeys) {
+            const candidate = videoList[key];
+            if (candidate?.url && /\.mp4(\?|$)/i.test(candidate.url)) {
+              extractedVideoUrl = candidate.url;
+              extractedVideoDuration = candidate.duration ? candidate.duration / 1000 : undefined;
+              break;
+            }
+          }
+          if (!extractedVideoUrl) {
+            const anyMp4 = Object.values(videoList).find(
+              (v) => v?.url && /\.(mp4|webm)(\?|$)/i.test(v.url)
+            );
+            if (anyMp4?.url) {
+              extractedVideoUrl = anyMp4.url;
+              extractedVideoDuration = anyMp4.duration ? anyMp4.duration / 1000 : undefined;
+            }
+          }
+        }
+
         return {
           id: String(item.id || crypto.randomUUID()),
           title: cleanTitle || cleanQuery,
@@ -650,6 +727,13 @@ async function fetchPinterestPage(
           height: item.images?.orig?.height || bestVariant?.height || 1920,
           dominantColor: item.dominant_color || '#1E2229',
           sourceUrl: `https://www.pinterest.com/pin/${item.id}/`,
+          ...(extractedVideoUrl
+            ? {
+                mediaType: 'video' as const,
+                videoUrl: extractedVideoUrl,
+                videoDuration: extractedVideoDuration,
+              }
+            : { mediaType: 'image' as const }),
         };
       });
 
@@ -674,19 +758,28 @@ async function fetchBingImageSearchPage(
 ): Promise<NormalizedPin[]> {
   try {
     const clean = query.trim();
+    const isDesktop = isDesktopOrientedQuery(clean);
     const hasWallpaperKeyword = /wallpaper|lockscreen|background|amoled|4k/i.test(clean);
+    const hasVerticalCue = /phone|iphone|vertical|9:16|lockscreen|mobile/i.test(clean);
     const searchPhrase =
       mode === 'pinterest-scoped'
-        ? `site:pinterest.com ${clean}`
+        ? isDesktop
+          ? `site:pinterest.com ${clean}`
+          : hasVerticalCue
+          ? `site:pinterest.com ${clean}`
+          : `site:pinterest.com ${clean} phone wallpaper`
+        : isDesktop
+        ? clean
+        : hasWallpaperKeyword && hasVerticalCue
+        ? `${clean} 9:16`
         : hasWallpaperKeyword
-        ? `${clean} phone 4k`
-        : `${clean} phone wallpaper 4k`;
+        ? `${clean} vertical phone 9:16 4k`
+        : `${clean} vertical phone wallpaper 9:16 4k`;
 
-    // For diverse-wallpaper mode, request tall/portrait high-resolution images from Bing
-    const qftParam =
-      mode === 'diverse-wallpaper'
-        ? '&qft=+filterui:imagesize-large+filterui:aspect-tall'
-        : '';
+    // Request tall/portrait high-resolution images on both Bing streams for mobile wallpaper queries
+    const qftParam = isDesktop
+      ? '&qft=+filterui:imagesize-large+filterui:aspect-wide'
+      : '&qft=+filterui:imagesize-large+filterui:aspect-tall';
 
     const url = `https://www.bing.com/images/async?q=${encodeURIComponent(
       searchPhrase
@@ -740,9 +833,14 @@ async function fetchBingImageSearchPage(
           ? turl
           : `/api/download?url=${encodeURIComponent(murl)}&inline=1`;
 
-        // Extract dimensions from surrounding HTML or default to 9:16 HD
-        const width = data.mw && data.mw >= 500 ? data.mw : 1080;
-        const height = data.mh && data.mh >= 700 ? data.mh : 1920;
+        // Enforce portrait-only dimensions on mobile wallpaper feeds when metadata dimensions are available
+        const rawMw = typeof data.mw === 'number' ? data.mw : 0;
+        const rawMh = typeof data.mh === 'number' ? data.mh : 0;
+        if (!isDesktop && rawMw > 0 && rawMh > 0) {
+          if (!isPortraitMobileDimensions(rawMw, rawMh)) continue;
+        }
+        const width = rawMw >= 500 ? rawMw : 1080;
+        const height = rawMh >= 700 ? rawMh : 1920;
 
         const pinIdMatch = (data.purl || '').match(/\/pin\/(?:[^/?#]*--)?(\d{8,25})/);
         const hashSeed = primaryUrl

@@ -1,6 +1,18 @@
 import { PinItem, SearchMeta, SearchResponse } from '../types/pin';
 import { getCachedSearch, saveCachedSearch } from './cacheService';
-import { generatePreviewPins } from './previewPinGenerator';
+import { createSynthesizedDualPair } from './dualPairService';
+import {
+  deprioritizeSeenPins,
+  fisherYatesShuffle,
+  generateDiscoverCatalogPage,
+  generateDiscoverCatalogPins,
+  generatePreviewPins,
+  resolveCategoryForQuery,
+} from './previewPinGenerator';
+import {
+  fetchLiveRedditWallpapers,
+  RedditListing,
+} from './redditFeedService';
 
 export interface SearchProgress {
   loaded: number;
@@ -14,6 +26,9 @@ export interface SearchPinsOptions {
   targetLimit?: number;
   source?: 'auto' | 'multi' | 'pinterest' | 'bing';
   forceRefresh?: boolean;
+  sessionSeed?: number;
+  seenIds?: ReadonlySet<string>;
+  redditListing?: RedditListing;
   onProgress?: (progress: SearchProgress) => void;
   onBatch?: (pins: PinItem[], meta?: SearchMeta, isFinal?: boolean) => void;
 }
@@ -158,12 +173,38 @@ async function fetchSingleSearchBatch(
       throw new Error('Invalid search payload');
     }
 
-    const pins: PinItem[] = payload.results.map((item) => {
+    const pins: PinItem[] = payload.results.map((item, idx) => {
       const isPinimg = item.imageUrl.includes('i.pinimg.com/');
       const highResUrl = isPinimg ? upgradePinUrl(item.imageUrl) : item.imageUrl;
       const fallbackUrl = isPinimg
         ? get736xFallbackUrl(item.fallbackUrl || item.imageUrl)
         : item.fallbackUrl || `/api/download?url=${encodeURIComponent(item.imageUrl)}&inline=1`;
+      const w = item.width || 1080;
+      const h = item.height || 1920;
+      const maxDim = Math.max(w, h);
+      const ratio = h > 0 ? w / h : 0.5625;
+      const portraitFitBonus = Math.max(0, 20 - Math.abs(ratio - 0.54) * 55);
+      const resBonus = maxDim >= 3840 ? 30 : maxDim >= 2560 ? 22 : maxDim >= 1920 ? 15 : 8;
+      const rankBonus = Math.max(0, 35 - idx * 0.45);
+      const sourceBonus = isPinimg ? 10 : 6;
+      const titleLower = (item.title || '').toLowerCase();
+      const domHex = (item.dominantColor || '').replace('#', '').trim();
+      let domLuma = 255;
+      if (/^[0-9a-f]{6}$/i.test(domHex)) {
+        const r = parseInt(domHex.slice(0, 2), 16);
+        const g = parseInt(domHex.slice(2, 4), 16);
+        const b = parseInt(domHex.slice(4, 6), 16);
+        domLuma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      }
+      const isAmoledHint =
+        Boolean(item.isAmoled) ||
+        (/\b(amoled|oled|pitch[- ]?black|true black)\b/i.test(titleLower) && domLuma <= 48);
+
+      const matchedCat = resolveCategoryForQuery(cleanQuery);
+      const isVerticalEligible = ratio <= 0.72 && !item.videoUrl;
+      const shouldAttachDualPair =
+        isVerticalEligible && (idx === 0 || idx === 2 || idx === 5) && !item.dualPair;
+
       return {
         ...item,
         imageUrl: highResUrl,
@@ -172,7 +213,25 @@ async function fetchSingleSearchBatch(
           item.sourceUrl && item.sourceUrl.startsWith('https://')
             ? item.sourceUrl
             : `https://www.pinterest.com/pin/${item.id}/`,
-        isHdOriginal: (item.width || 0) >= 1000 || (item.height || 0) >= 1000,
+        isHdOriginal: maxDim >= 1080,
+        isAmoled: isAmoledHint,
+        dualPair:
+          item.dualPair ||
+          (shouldAttachDualPair
+            ? createSynthesizedDualPair(
+                item.id,
+                item.title || cleanQuery,
+                highResUrl,
+                matchedCat?.id || 'discover',
+                item.dominantColor || '#0D0E12',
+                w,
+                h
+              )
+            : undefined),
+        popularityScore:
+          typeof item.popularityScore === 'number'
+            ? item.popularityScore
+            : Math.round((rankBonus + resBonus + portraitFitBonus + sourceBonus) * 10) / 10,
       };
     });
 
@@ -245,6 +304,162 @@ export async function searchMultiSourcePins(
     return { pins: [], mode: 'live', hasMore: false, nextCursor: null };
   }
 
+  interface DiscoverMixCursor {
+    page: number;
+    listing: RedditListing;
+    afters: Record<string, string | null>;
+  }
+
+  const encodeMixCursor = (data: DiscoverMixCursor): string =>
+    `mix:${JSON.stringify(data)}`;
+
+  const decodeMixCursor = (raw?: string | null): DiscoverMixCursor | null => {
+    if (!raw || !raw.startsWith('mix:')) return null;
+    try {
+      const parsed = JSON.parse(raw.slice(4)) as Partial<DiscoverMixCursor>;
+      return {
+        page: typeof parsed.page === 'number' && parsed.page >= 2 ? parsed.page : 2,
+        listing: parsed.listing || 'hot',
+        afters: parsed.afters && typeof parsed.afters === 'object' ? parsed.afters : {},
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const isDiscoverMixQuery =
+    cleanQuery.toLowerCase() === 'fresh mix' ||
+    cleanQuery.toLowerCase() === '__discover_mix__';
+
+  if (isDiscoverMixQuery || options?.cursor?.startsWith('mix:')) {
+    const seed = options?.sessionSeed ?? 1;
+    const seenIds = options?.seenIds;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const mixCursor = decodeMixCursor(options?.cursor);
+
+    if (mixCursor) {
+      const pageNum = mixCursor.page;
+      const pageSeed = (seed ^ Math.imul(pageNum, 0x9e3779b9)) >>> 0;
+      const hasRedditAfters = Object.values(mixCursor.afters).some(
+        (v) => typeof v === 'string' && v.length > 0
+      );
+
+      const studioPage = generateDiscoverCatalogPage(pageNum, seed, seenIds);
+      let livePage: PinItem[] = [];
+      let nextAfters: Record<string, string | null> = {};
+      let sourceLabel = 'client-catalog';
+
+      if (!isOffline && hasRedditAfters) {
+        const redditNext = await fetchLiveRedditWallpapers({
+          listing: mixCursor.listing,
+          afters: mixCursor.afters,
+          limit: 50,
+          timeoutMs: 4200,
+        });
+        if (redditNext.pins.length > 0) {
+          livePage = deprioritizeSeenPins(
+            fisherYatesShuffle(redditNext.pins, pageSeed ^ 0x5f3759df),
+            seenIds
+          );
+          nextAfters = redditNext.nextAfters;
+          sourceLabel = redditNext.source;
+        }
+      }
+
+      const mergedPage =
+        livePage.length > 0
+          ? deprioritizeSeenPins(
+              mergeAndDiversifyPins([livePage, studioPage]),
+              seenIds
+            )
+          : studioPage;
+
+      const moreAfters = Object.values(nextAfters).some(
+        (v) => typeof v === 'string' && v.length > 0
+      );
+      const canContinue = moreAfters || pageNum < 15;
+
+      return {
+        pins: mergedPage,
+        mode: 'live',
+        meta: { source: sourceLabel },
+        fromCache: false,
+        liveFetchFailed: false,
+        hasMore: canContinue,
+        nextCursor: canContinue
+          ? encodeMixCursor({
+              page: pageNum + 1,
+              listing: mixCursor.listing,
+              afters: nextAfters,
+            })
+          : null,
+        activeSearchQuery: cleanQuery,
+      };
+    }
+
+    // Initial Fresh Mix load: combine live zero-key Reddit vertical wallpapers + expanded offline catalog
+    const listing: RedditListing = options?.redditListing || 'hot';
+    const localMix = generateDiscoverCatalogPins(seed, seenIds);
+
+    if (isOffline) {
+      const offlineCursor = encodeMixCursor({ page: 2, listing, afters: {} });
+      options?.onBatch?.(localMix, { source: 'client-catalog' }, true);
+      return {
+        pins: localMix,
+        mode: 'cached',
+        meta: { source: 'client-catalog' },
+        fromCache: true,
+        liveFetchFailed: false,
+        hasMore: true,
+        nextCursor: offlineCursor,
+        activeSearchQuery: cleanQuery,
+      };
+    }
+
+    const redditRes = await fetchLiveRedditWallpapers({
+      listing,
+      limit: 50,
+      timeoutMs: 3600,
+    });
+
+    const liveShuffled =
+      redditRes.pins.length > 0
+        ? deprioritizeSeenPins(
+            fisherYatesShuffle(redditRes.pins, seed ^ 0x5f3759df),
+            seenIds
+          )
+        : [];
+
+    const combinedMix =
+      liveShuffled.length > 0
+        ? deprioritizeSeenPins(
+            mergeAndDiversifyPins([liveShuffled, localMix]),
+            seenIds
+          )
+        : localMix;
+
+    const meta: SearchMeta = {
+      source: liveShuffled.length > 0 ? `${redditRes.source}+catalog` : 'client-catalog',
+    };
+    const nextCursor = encodeMixCursor({
+      page: 2,
+      listing,
+      afters: redditRes.nextAfters,
+    });
+
+    options?.onBatch?.(combinedMix, meta, true);
+    return {
+      pins: combinedMix,
+      mode: 'live',
+      meta,
+      fromCache: false,
+      liveFetchFailed: false,
+      hasMore: true,
+      nextCursor,
+      activeSearchQuery: cleanQuery,
+    };
+  }
+
   const isSingleCursorPage = Boolean(options?.cursor);
   const targetLimit = options?.targetLimit ?? DEFAULT_AUTO_PAGINATION_LIMIT;
   const preferredSource = options?.source ?? 'multi';
@@ -253,18 +468,20 @@ export async function searchMultiSourcePins(
   const memHit = !isSingleCursorPage ? MEMORY_SEARCH_CACHE.get(memKey) : undefined;
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
-  // 1. Ultra-fast RAM / fresh localStorage cache hit (<5ms) when not explicitly forced to refresh
-  if (!isSingleCursorPage && !options?.forceRefresh) {
-    if (memHit && Date.now() - memHit.cachedAt < FRESH_CACHE_MS && memHit.response.pins.length > 0) {
+  // 1. Ultra-fast RAM / fresh localStorage cache hit (<5ms) when online and not explicitly forced to refresh.
+  // Healthy fast-cache hits stay in 'live' mode (liveFetchFailed: false) so "Cached mode · Retry" never appears spuriously.
+  if (!isSingleCursorPage && !options?.forceRefresh && !isOffline) {
+    if (memHit && Date.now() - memHit.cachedAt < FRESH_CACHE_MS && memHit.response.pins.length > 0 && !memHit.response.liveFetchFailed) {
       options?.onBatch?.(memHit.response.pins, memHit.response.meta, true);
       return memHit.response;
     }
     if (cached && cached.pins.length > 0 && Date.now() - cached.cachedAt < FRESH_CACHE_MS) {
       const fastCachedRes: SearchResponse = {
         pins: cached.pins,
-        mode: isOffline ? 'cached' : 'live',
+        mode: 'live',
         meta: cached.meta,
-        fromCache: true,
+        fromCache: false,
+        liveFetchFailed: false,
         cachedAt: cached.cachedAt,
         hasMore: false,
         nextCursor: null,
@@ -282,6 +499,7 @@ export async function searchMultiSourcePins(
       mode: 'cached',
       meta: cached.meta,
       fromCache: true,
+      liveFetchFailed: true,
       cachedAt: cached.cachedAt,
       hasMore: false,
       nextCursor: null,
@@ -300,9 +518,10 @@ export async function searchMultiSourcePins(
       if (batch.pins.length > 0) {
         return {
           pins: batch.pins,
-          mode: batch.servedFromSwCache ? 'cached' : 'live',
+          mode: 'live',
           meta: batch.meta,
-          fromCache: batch.servedFromSwCache,
+          fromCache: false,
+          liveFetchFailed: false,
           cachedAt: batch.servedFromSwCache ? Date.now() : undefined,
           nextCursor: batch.nextCursor,
           activeSearchQuery: batch.activeSearchQuery,
@@ -469,9 +688,10 @@ export async function searchMultiSourcePins(
       saveCachedSearch(cleanQuery, accumulated, firstMeta);
       const finalRes: SearchResponse = {
         pins: accumulated,
-        mode: anyFromSwCache ? 'cached' : 'live',
+        mode: 'live',
         meta: firstMeta,
-        fromCache: anyFromSwCache,
+        fromCache: false,
+        liveFetchFailed: false,
         cachedAt: anyFromSwCache ? Date.now() : undefined,
         nextCursor: currentCursor,
         activeSearchQuery: currentActiveQuery,
@@ -488,21 +708,30 @@ export async function searchMultiSourcePins(
         mode: 'cached',
         meta: cached.meta,
         fromCache: true,
+        liveFetchFailed: true,
         cachedAt: cached.cachedAt,
         hasMore: false,
         nextCursor: null,
       };
     }
 
+    // Upstream returned 0 pins — serve curated editorial portrait catalog without showing a broken grid
+    const curatedEmptyFallback = generatePreviewPins(
+      cleanQuery,
+      options?.sessionSeed,
+      options?.seenIds
+    );
     return {
-      pins: [],
-      mode: 'live',
+      pins: curatedEmptyFallback,
+      mode: 'cached',
       meta: firstMeta,
+      fromCache: true,
+      liveFetchFailed: true,
       hasMore: false,
       nextCursor: null,
     };
   } catch {
-    // Network error, offline state, or serverless endpoint unavailable
+    // Explicit live network error, offline state, or unreachable search API
   }
 
   // If user pasted a direct Pinterest URL and /api/search was unreachable, resolve via public oEmbed
@@ -512,6 +741,7 @@ export async function searchMultiSourcePins(
       return {
         pins: [clientPin],
         mode: 'live',
+        liveFetchFailed: false,
         meta: {
           detectedLanguage: 'Pin URL',
           translatedQuery: clientPin.title,
@@ -530,14 +760,26 @@ export async function searchMultiSourcePins(
       mode: 'cached',
       meta: cached.meta,
       fromCache: true,
+      liveFetchFailed: true,
       cachedAt: cached.cachedAt,
       hasMore: false,
       nextCursor: null,
     };
   }
 
-  const previewPins = generatePreviewPins(cleanQuery);
-  return { pins: previewPins, mode: 'preview', hasMore: false, nextCursor: null };
+  const previewPins = generatePreviewPins(
+    cleanQuery,
+    options?.sessionSeed,
+    options?.seenIds
+  );
+  return {
+    pins: previewPins,
+    mode: 'cached',
+    fromCache: true,
+    liveFetchFailed: true,
+    hasMore: false,
+    nextCursor: null,
+  };
 }
 
 export async function searchPins(

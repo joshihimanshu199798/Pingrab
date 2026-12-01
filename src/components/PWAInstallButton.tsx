@@ -25,7 +25,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           onClick={() => void install()}
           aria-label="Install PinGrab App"
           title="Install PinGrab App"
-          className="flex h-9 sm:h-10 items-center gap-1.5 rounded-[12px] bg-[#D91B42] px-2.5 sm:px-3 text-xs font-bold text-white shadow-[0_4px_14px_rgba(217,27,66,0.35)] transition-all hover:bg-[#BE123C] active:scale-95 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D91B42]"
+          className="flex h-9 sm:h-10 items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] px-3 sm:px-3.5 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
         >
           <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span className="hidden xs:inline sm:inline">Install</span>
@@ -41,9 +41,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             onClick={() => setShowGuideModal(true)}
             aria-label="Install PinGrab on iOS"
             title="Install PinGrab on iPhone or iPad"
-            className="flex h-9 sm:h-10 items-center gap-1.5 rounded-[12px] border border-[#D91B42]/45 bg-[#D91B42]/15 px-2.5 sm:px-3 text-xs font-bold text-[#FF5A79] transition-all hover:bg-[#D91B42]/25 active:scale-95 whitespace-nowrap shrink-0"
+            className="flex h-9 sm:h-10 items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3 sm:px-3.5 text-xs font-extrabold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <Download className="h-3.5 w-3.5 shrink-0 text-[var(--pg-primary)]" aria-hidden="true" />
             <span className="hidden sm:inline">Install</span>
           </button>
 
@@ -62,17 +62,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
 
   // Card variant inside SettingsModal
   return (
-    <div className="rounded-2xl border border-white/[0.08] bg-[#141416] p-4 space-y-3">
+    <div className="rounded-[20px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-alt)] p-4 shadow-pg-sm space-y-3">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D91B42]/15 border border-[#D91B42]/30 text-[#D91B42]">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--pg-primary)] border-[1.5px] border-[var(--pg-primary)] text-[var(--pg-primary-ink)]">
             <Smartphone className="h-4.5 w-4.5" aria-hidden="true" />
           </div>
           <div>
-            <div className="text-xs font-bold text-white">
+            <div className="text-xs font-extrabold text-[var(--pg-ink)]">
               Install PinGrab App (Android &amp; iOS)
             </div>
-            <p className="text-[11px] text-zinc-400 leading-snug mt-0.5">
+            <p className="text-[11px] font-medium text-[var(--pg-muted)] leading-snug mt-0.5">
               Full-screen app experience with offline cache &amp; PWABuilder APK support.
             </p>
           </div>
@@ -80,7 +80,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       </div>
 
       {isInstalled ? (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300">
+        <div className="flex items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] px-3.5 py-2 text-xs font-extrabold text-[var(--pg-sage-ink)]">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>Running as installed app on your device</span>
         </div>
@@ -88,7 +88,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <button
           type="button"
           onClick={() => void install()}
-          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#D91B42] px-4 py-2.5 text-xs font-bold text-white shadow-[0_6px_18px_rgba(217,27,66,0.35)] transition-colors hover:bg-[#BE123C] active:scale-[0.98] cursor-pointer"
+          className="flex w-full items-center justify-center gap-2 rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] px-4 py-2.5 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] cursor-pointer"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           <span>Install PinGrab App Now</span>
@@ -97,7 +97,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
         <button
           type="button"
           onClick={() => setShowGuideModal(true)}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#D91B42]/40 bg-[#D91B42]/15 px-4 py-2.5 text-xs font-bold text-[#FF5A79] transition-colors hover:bg-[#D91B42]/25 cursor-pointer"
+          className="flex w-full items-center justify-center gap-2 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-4 py-2.5 text-xs font-extrabold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:border-[var(--pg-primary)] hover:bg-[var(--pg-primary)] hover:text-[var(--pg-primary-ink)] active:scale-[0.98] cursor-pointer"
         >
           <Download className="h-4 w-4" aria-hidden="true" />
           <span>
@@ -129,18 +129,18 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({ isIOS, onClose })
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-[var(--pg-backdrop)] backdrop-blur-sm p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-3xl border border-white/10 bg-[#121215] p-5 text-white shadow-2xl space-y-4"
+        className="w-full max-w-sm rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] p-5 text-[var(--pg-ink)] shadow-pg-xl space-y-4"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D91B42]/15 text-[#D91B42]">
+            <span className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] text-[var(--pg-primary-ink)]">
               {isIOS ? <Share className="h-4 w-4" /> : <Smartphone className="h-4 w-4" />}
             </span>
-            <h3 className="text-sm font-bold">
+            <h3 className="text-sm font-extrabold text-[var(--pg-ink)]">
               {isIOS ? 'Install on iPhone / iPad' : 'Install on Android / APK'}
             </h3>
           </div>
@@ -148,41 +148,41 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({ isIOS, onClose })
             type="button"
             onClick={onClose}
             aria-label="Close install instructions"
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-zinc-400 hover:bg-white/10 hover:text-white cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] shadow-pg-sm hover:border-[var(--pg-primary)] hover:bg-[var(--pg-primary)] hover:text-[var(--pg-primary-ink)] active:scale-95 transition-all duration-200 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {isIOS ? (
-          <ol className="space-y-2 text-xs text-zinc-300 leading-relaxed list-decimal list-inside">
+          <ol className="space-y-2 text-xs font-medium text-[var(--pg-muted)] leading-relaxed list-decimal list-inside">
             <li>
-              Open your published PinGrab URL in <strong>Safari</strong>.
+              Open your published PinGrab URL in <strong className="text-[var(--pg-ink)]">Safari</strong>.
             </li>
             <li>
-              Tap the <strong>Share</strong> icon in Safari&apos;s toolbar.
+              Tap the <strong className="text-[var(--pg-ink)]">Share</strong> icon in Safari&apos;s toolbar.
             </li>
             <li>
-              Scroll down and tap <strong>Add to Home Screen</strong>, then tap{' '}
-              <strong>Add</strong>.
+              Scroll down and tap <strong className="text-[var(--pg-ink)]">Add to Home Screen</strong>, then tap{' '}
+              <strong className="text-[var(--pg-ink)]">Add</strong>.
             </li>
           </ol>
         ) : (
-          <div className="space-y-3 text-xs text-zinc-300 leading-relaxed">
+          <div className="space-y-3 text-xs font-medium text-[var(--pg-muted)] leading-relaxed">
             <ol className="space-y-1.5 list-decimal list-inside">
               <li>
-                Open your published PinGrab link in <strong>Chrome</strong> on Android.
+                Open your published PinGrab link in <strong className="text-[var(--pg-ink)]">Chrome</strong> on Android.
               </li>
               <li>
-                Tap the <strong>⋮</strong> menu and choose <strong>Install app</strong>{' '}
-                (or <strong>Add to Home screen</strong>).
+                Tap the <strong className="text-[var(--pg-ink)]">⋮</strong> menu and choose <strong className="text-[var(--pg-ink)]">Install app</strong>{' '}
+                (or <strong className="text-[var(--pg-ink)]">Add to Home screen</strong>).
               </li>
             </ol>
-            <div className="rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-[11px] text-zinc-400">
-              <span className="font-semibold text-zinc-200">Need a downloadable .APK?</span>{' '}
+            <div className="rounded-2xl border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-alt)] p-3 text-[11px] text-[var(--pg-muted)]">
+              <span className="font-extrabold text-[var(--pg-ink)]">Need a downloadable .APK?</span>{' '}
               Paste your published PinGrab URL into{' '}
-              <span className="font-mono text-zinc-200">pwabuilder.com</span> and select{' '}
-              <strong>Android Package</strong> to generate a signed APK.
+              <span className="font-mono font-bold text-[var(--pg-primary)]">pwabuilder.com</span> and select{' '}
+              <strong className="text-[var(--pg-ink)]">Android Package</strong> to generate a signed APK.
             </div>
           </div>
         )}
@@ -190,7 +190,7 @@ const InstallGuideModal: React.FC<InstallGuideModalProps> = ({ isIOS, onClose })
         <button
           type="button"
           onClick={onClose}
-          className="w-full rounded-xl bg-[#D91B42] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#BE123C] cursor-pointer"
+          className="w-full rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] py-2.5 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] cursor-pointer"
         >
           Got it
         </button>
@@ -208,9 +208,9 @@ export const OfflineIndicator: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-[82px] left-3 z-40 flex items-center gap-2 rounded-xl border border-amber-400/35 bg-[#121215]/95 px-3 py-1.5 text-[11px] font-semibold text-amber-300 shadow-2xl backdrop-blur-xl"
+      className="fixed bottom-[82px] left-3 z-40 flex items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-amber)] bg-[var(--pg-amber)] px-3.5 py-1.5 text-[11px] font-extrabold text-[var(--pg-amber-ink)] shadow-pg-lg"
     >
-      <WifiOff className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+      <WifiOff className="h-3.5 w-3.5 shrink-0 text-[var(--pg-amber-ink)]" aria-hidden="true" />
       <span>Offline Mode — Showing cached wallpapers</span>
     </div>
   );

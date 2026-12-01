@@ -1,0 +1,15 @@
+{
+  "appId": "com.pingrab.wallpaperstudio",
+  "appName": "PinGrab 2.0",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "backgroundColor": "#050505",
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}

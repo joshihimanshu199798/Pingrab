@@ -24,9 +24,13 @@ interface FilterStripProps {
 }
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
-  { value: 'vertical-first', label: '9:16 Phone Wallpapers First' },
+  { value: 'fresh', label: 'Fresh Mix' },
+  { value: 'popular', label: 'Popular' },
+  { value: 'newest', label: 'Newest' },
+  { value: 'amoled', label: 'AMOLED %' },
+  { value: 'vertical-first', label: '9:16 Vertical' },
+  { value: 'highest-res', label: 'Highest 4K' },
   { value: 'best-match', label: 'Best Match' },
-  { value: 'highest-res', label: 'Highest 4K / HD Resolution' },
 ];
 
 const ASPECT_OPTIONS: Array<{ value: AspectFilter; label: string }> = [
@@ -77,7 +81,7 @@ export function FilterStrip({
       aria-label="Wallpaper filter and ranking controls"
       className="mx-auto max-w-[1440px] px-4 pt-5 pb-4 sm:px-6 lg:px-8"
     >
-      <div className="rounded-xl border border-[#E5E7EB] bg-white p-3.5 dark:border-[#1E222B] dark:bg-[#14171D]">
+      <div className="rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] p-4 shadow-pg-lg">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           {/* Left group: Sort & Aspect Filter */}
           <div className="flex flex-wrap items-center gap-3">
@@ -85,7 +89,7 @@ export function FilterStrip({
             <div className="flex items-center gap-2">
               <label
                 htmlFor="sort-select"
-                className="text-xs font-medium text-[#6B7280] dark:text-[#9CA3AF] whitespace-nowrap shrink-0"
+                className="text-xs font-extrabold text-[var(--pg-muted)] whitespace-nowrap shrink-0"
               >
                 Sort:
               </label>
@@ -93,7 +97,7 @@ export function FilterStrip({
                 id="sort-select"
                 value={sortBy}
                 onChange={(e) => onSortChange(e.target.value as SortOption)}
-                className="h-9 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-medium text-[#111827] focus:border-[#E60023] focus:outline-none dark:border-[#1E222B] dark:bg-[#0B0D10] dark:text-[#F3F4F6]"
+                className="h-9 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 text-xs font-bold text-[var(--pg-ink)] focus:border-[var(--pg-sage)] focus:outline-none"
               >
                 {SORT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -104,13 +108,13 @@ export function FilterStrip({
             </div>
 
             <span
-              className="hidden h-5 w-px bg-[#E5E7EB] dark:bg-[#1E222B] sm:inline-block"
+              className="hidden h-5 w-[1.5px] bg-[var(--pg-border-subtle)] sm:inline-block"
               aria-hidden="true"
             />
 
             {/* Aspect Ratio Segmented Control */}
             <div
-              className="flex flex-wrap items-center gap-1 rounded-lg bg-[#F3F4F6] p-1 dark:bg-[#0B0D10]"
+              className="flex flex-wrap items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-alt)] p-1"
               role="group"
               aria-label="Aspect ratio filter"
             >
@@ -121,10 +125,10 @@ export function FilterStrip({
                     key={opt.value}
                     type="button"
                     onClick={() => onAspectChange(opt.value)}
-                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60023] ${
+                    className={`rounded-full px-3 py-1.5 text-xs font-bold transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] cursor-pointer ${
                       active
-                        ? 'bg-white text-[#111827] shadow-xs dark:bg-[#1E222B] dark:text-[#F3F4F6]'
-                        : 'text-[#6B7280] hover:text-[#111827] dark:text-[#9CA3AF] dark:hover:text-[#F3F4F6]'
+                        ? 'border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)] shadow-pg-sm'
+                        : 'border-[1.5px] border-transparent text-[var(--pg-muted)] hover:text-[var(--pg-ink)]'
                     }`}
                   >
                     {opt.label}
@@ -142,10 +146,10 @@ export function FilterStrip({
               aria-checked={lockscreenSim}
               onClick={onToggleLockscreenSim}
               title="Overlay a live mobile lockscreen clock on every wallpaper card in the grid"
-              className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60023] ${
+              className={`flex h-9 items-center gap-2 rounded-full border-[1.5px] px-3.5 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                 lockscreenSim
-                  ? 'border-[#D91B42]/60 bg-[#D91B42]/15 text-[#D91B42] dark:text-[#FF6B88]'
-                  : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563] hover:text-[#111827] dark:border-[#1E222B] dark:bg-[#0B0D10] dark:text-[#9CA3AF] dark:hover:text-[#F3F4F6]'
+                  ? 'border-[var(--pg-primary)] bg-[var(--pg-primary)] text-[var(--pg-primary-ink)]'
+                  : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
               }`}
             >
               <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
@@ -157,17 +161,17 @@ export function FilterStrip({
               role="switch"
               aria-checked={hdOnly}
               onClick={onToggleHdOnly}
-              className={`flex h-9 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60023] ${
+              className={`flex h-9 items-center gap-2 rounded-full border-[1.5px] px-3.5 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                 hdOnly
-                  ? 'border-[#E60023]/60 bg-[#E60023]/10 text-[#E60023] dark:text-[#FF4D67]'
-                  : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#4B5563] hover:text-[#111827] dark:border-[#1E222B] dark:bg-[#0B0D10] dark:text-[#9CA3AF] dark:hover:text-[#F3F4F6]'
+                  ? 'border-[var(--pg-amber)] bg-[var(--pg-amber)] text-[var(--pg-amber-ink)]'
+                  : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
               <span>HD Originals Only</span>
             </button>
 
-            <span className="font-mono text-xs text-[#6B7280] dark:text-[#9CA3AF] tabular-nums whitespace-nowrap shrink-0">
+            <span className="font-mono text-xs font-bold text-[var(--pg-muted)] tabular-nums whitespace-nowrap shrink-0">
               {totalCount !== rawTotalCount
                 ? `${totalCount} of ${rawTotalCount}${hasMore ? '+' : ''} wallpapers`
                 : `${rawTotalCount}${hasMore ? '+' : ''} wallpapers`}
@@ -178,7 +182,7 @@ export function FilterStrip({
                 <button
                   type="button"
                   onClick={onClearSelection}
-                  className="h-9 rounded-lg border border-[#E5E7EB] px-3 text-xs font-medium text-[#4B5563] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827] dark:border-[#1E222B] dark:text-[#9CA3AF] dark:hover:bg-[#1E222B] dark:hover:text-[#F3F4F6] whitespace-nowrap shrink-0"
+                  className="h-9 rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] px-3.5 text-xs font-bold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Clear ({selectedCount})
                 </button>
@@ -188,7 +192,7 @@ export function FilterStrip({
                 type="button"
                 onClick={onSelectTop10}
                 disabled={totalCount === 0}
-                className="flex h-9 items-center gap-1.5 rounded-lg bg-[#111827] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#1F2937] disabled:cursor-not-allowed disabled:opacity-40 dark:bg-[#F3F4F6] dark:text-[#0B0D10] dark:hover:bg-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60023]"
+                className="flex h-9 items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] px-3.5 text-xs font-bold text-[var(--pg-sage-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-sage-hover)] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <CheckSquare className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Select Top 10</span>
@@ -198,7 +202,7 @@ export function FilterStrip({
                 <button
                   type="button"
                   onClick={onSelectAll}
-                  className="h-9 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 text-xs font-medium text-[#374151] transition-colors hover:bg-[#F3F4F6] hover:text-[#111827] dark:border-[#1E222B] dark:bg-[#0B0D10] dark:text-[#D1D5DB] dark:hover:bg-[#1E222B] dark:hover:text-[#F3F4F6] whitespace-nowrap shrink-0"
+                  className="h-9 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Select All ({totalCount})
                 </button>
@@ -208,13 +212,13 @@ export function FilterStrip({
         </div>
 
         {(displayedTags.length > 0 || isTagging) && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E7EB] pt-3 dark:border-[#1E222B]">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t-[1.5px] border-[var(--pg-border-subtle)] pt-3">
             <div
               className="flex flex-wrap items-center gap-1.5"
               role="group"
               aria-label="Filter by AI visual tags"
             >
-              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-medium text-[#6B7280] dark:text-[#9CA3AF] whitespace-nowrap shrink-0">
+              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-extrabold text-[var(--pg-muted)] whitespace-nowrap shrink-0">
                 <Tag className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Visual Tags:</span>
               </span>
@@ -222,10 +226,10 @@ export function FilterStrip({
               <button
                 type="button"
                 onClick={() => onSelectTag(null)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-full border-[1.5px] px-3 py-1 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeTag === null
-                    ? 'bg-[#111827] text-white dark:bg-[#F3F4F6] dark:text-[#0B0D10]'
-                    : 'bg-[#F3F4F6] text-[#4B5563] hover:text-[#111827] dark:bg-[#0B0D10] dark:text-[#9CA3AF] dark:hover:text-[#F3F4F6]'
+                    ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                    : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                 }`}
               >
                 All
@@ -238,22 +242,22 @@ export function FilterStrip({
                     key={tag}
                     type="button"
                     onClick={() => onSelectTag(isActive ? null : tag)}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3 py-1 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] whitespace-nowrap shrink-0 cursor-pointer ${
                       isActive
-                        ? 'border-[#E60023] bg-[#E60023]/10 text-[#E60023] dark:bg-[#E60023]/15 dark:text-[#FF4D67]'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:border-[#D1D5DB] hover:bg-[#F3F4F6] dark:border-[#1E222B] dark:bg-[#0B0D10] dark:text-[#D1D5DB] dark:hover:border-[#2E3442] dark:hover:bg-[#191E28]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
                     <span>{tag}</span>
-                    <span className="font-mono text-[10px] opacity-65 tabular-nums">{count}</span>
+                    <span className="font-mono text-[10px] opacity-75 tabular-nums">{count}</span>
                   </button>
                 );
               })}
             </div>
 
             {isTagging && (
-              <span className="inline-flex items-center gap-1.5 text-[11px] text-[#6B7280] dark:text-[#9CA3AF] whitespace-nowrap shrink-0">
-                <Loader2 className="h-3 w-3 animate-spin text-[#E60023]" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--pg-muted)] whitespace-nowrap shrink-0">
+                <Loader2 className="h-3 w-3 animate-spin text-[var(--pg-sage)]" aria-hidden="true" />
                 <span>Analyzing wallpaper tags…</span>
               </span>
             )}

@@ -12,6 +12,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        manifestFilename: 'manifest.json',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -24,7 +25,7 @@ export default defineConfig(() => {
           name: 'PinGrab 2.0 — 4K Wallpaper Studio',
           short_name: 'PinGrab',
           description:
-            'Ad-free 4K wallpaper studio with Pinterest discovery, drag-to-peel lockscreen previews, smart collections, and batch ZIP downloads.',
+            'Ad-free 4K wallpaper studio with live discovery, AMOLED true-black tools, smart collections, offline library caching, and batch ZIP downloads.',
           theme_color: '#050505',
           background_color: '#050505',
           display: 'standalone',
@@ -54,8 +55,9 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webp}'],
+          maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+          navigateFallback: '/index.html',
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -63,7 +65,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'google-fonts-cache',
                 expiration: {
-                  maxEntries: 10,
+                  maxEntries: 12,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
@@ -77,7 +79,7 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'gstatic-fonts-cache',
                 expiration: {
-                  maxEntries: 10,
+                  maxEntries: 12,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
@@ -86,14 +88,15 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: ({ url }) => url.pathname === '/api/search',
+              urlPattern: ({ url }) =>
+                url.pathname === '/api/search' || url.pathname === '/api/reddit',
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'pingrab-search-cache',
-                networkTimeoutSeconds: 8,
+                networkTimeoutSeconds: 6,
                 expiration: {
-                  maxEntries: 60,
-                  maxAgeSeconds: 60 * 60 * 24 * 3,
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -102,15 +105,19 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ url }) =>
+                url.pathname.startsWith('/src/assets/images/') ||
                 url.pathname === '/api/download' ||
+                url.hostname === 'i.redd.it' ||
+                url.hostname === 'preview.redd.it' ||
+                url.hostname === 'external-preview.redd.it' ||
                 url.hostname === 'i.pinimg.com' ||
                 url.hostname.endsWith('.bing.net'),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'pingrab-media-cache',
                 expiration: {
-                  maxEntries: 180,
-                  maxAgeSeconds: 60 * 60 * 24 * 14,
+                  maxEntries: 280,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -120,7 +127,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'module',
         },
       }),

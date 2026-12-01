@@ -39,16 +39,27 @@ export async function GET(request: Request): Promise<Response> {
       );
     }
 
-    const isPinterest = url.includes('pinimg.com');
-    const fetchUpstream = (targetUrl: string, method: 'HEAD' | 'GET' = 'GET') =>
-      fetch(targetUrl, {
+    const isPinterest = url.includes('pinimg.com') || url.includes('v1.pinimg.com');
+    const isReddit = url.includes('redd.it') || url.includes('reddit.com');
+    const incomingRange = request.headers.get('range');
+    const fetchUpstream = (targetUrl: string, method: 'HEAD' | 'GET' = 'GET') => {
+      const headers: Record<string, string> = {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        Referer: isPinterest
+          ? 'https://www.pinterest.com/'
+          : isReddit
+          ? 'https://www.reddit.com/'
+          : 'https://www.bing.com/',
+      };
+      if (incomingRange && method === 'GET') {
+        headers.Range = incomingRange;
+      }
+      return fetch(targetUrl, {
         method,
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-          Referer: isPinterest ? 'https://www.pinterest.com/' : 'https://www.bing.com/',
-        },
+        headers,
       });
+    };
 
     let resolvedUrl = url;
     let upstream = await fetchUpstream(url, probeOnly ? 'HEAD' : 'GET');
@@ -79,9 +90,9 @@ export async function GET(request: Request): Promise<Response> {
       }
     }
 
-    if (!upstream.ok) {
+    if (!upstream.ok && upstream.status !== 206) {
       return Response.json(
-        { error: `Failed to fetch image (${upstream.status})` },
+        { error: `Failed to fetch media (${upstream.status})` },
         { status: 502 }
       );
     }
@@ -89,9 +100,10 @@ export async function GET(request: Request): Promise<Response> {
     const contentType = upstream.headers.get('content-type') || 'image/jpeg';
 
     if (probeOnly) {
-      if (!contentType.toLowerCase().startsWith('image/')) {
+      const lowerType = contentType.toLowerCase();
+      if (!lowerType.startsWith('image/') && !lowerType.startsWith('video/')) {
         return Response.json(
-          { error: `URL did not return an image (${contentType})` },
+          { error: `URL did not return an image or video (${contentType})` },
           { status: 422 }
         );
       }
@@ -106,16 +118,23 @@ export async function GET(request: Request): Promise<Response> {
     }
 
     const arrayBuffer = await upstream.arrayBuffer();
+    const responseHeaders: Record<string, string> = {
+      'Content-Type': contentType,
+      'Content-Disposition': inline
+        ? `inline; filename="${filename}"`
+        : `attachment; filename="${filename}"`,
+      'Cache-Control': 'public, max-age=86400',
+      'Accept-Ranges': upstream.headers.get('accept-ranges') || 'bytes',
+      'Access-Control-Allow-Origin': '*',
+    };
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) {
+      responseHeaders['Content-Range'] = contentRange;
+    }
 
     return new Response(arrayBuffer, {
-      status: 200,
-      headers: {
-        'Content-Type': contentType,
-        'Content-Disposition': inline
-          ? `inline; filename="${filename}"`
-          : `attachment; filename="${filename}"`,
-        'Cache-Control': 'public, max-age=86400',
-      },
+      status: upstream.status === 206 ? 206 : 200,
+      headers: responseHeaders,
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Download failed';

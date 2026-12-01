@@ -1,15 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   Camera,
   Check,
-  CheckCircle2,
+  Film,
   Flashlight,
   Heart,
   ImageOff,
+  Layers,
   Lock,
+  Sliders,
 } from 'lucide-react';
-import { getTrueResolutionTier } from '../services/cacheService';
-import { GridDensity, PinItem } from '../types/pin';
+import { AmoledAnalysisResult, GridDensity, PinItem } from '../types/pin';
+import {
+  analyzePinAmoledPixels,
+  getCachedAmoledAnalysis,
+} from '../services/amoledMeterService';
+import { getTrueResolutionTier, isAmoledWallpaper } from '../services/cacheService';
+import { resolveDualPairForPin } from '../services/dualPairService';
+import { getFastGridThumbnailUrl } from '../services/imagePrefetchService';
 
 interface PinCardProps {
   pin: PinItem;
@@ -19,12 +28,15 @@ interface PinCardProps {
   isFavorite: boolean;
   isDownloaded?: boolean;
   isRecentlyApplied?: boolean;
+  isActiveInLightbox?: boolean;
+  activeWallpaperLabel?: 'Lock' | 'Home' | 'Active' | null;
   lockscreenSim: boolean;
   isSelectMode: boolean;
   gridDensity?: GridDensity;
   activeTag?: string | null;
   onSelectTag?: (tag: string) => void;
   onToggleSelect: (id: string) => void;
+  onLongPressSelect?: (id: string) => void;
   onToggleFavorite: (pin: PinItem) => void;
   onOpenLightbox: (pin: PinItem, openInFullscreen?: boolean) => void;
   onOpenInStudio?: (pin: PinItem) => void;
@@ -36,7 +48,7 @@ function formatOverlayTimeAndDate(date: Date): { timeText: string; dateText: str
   const hours = date.getHours();
   const minutes = date.getMinutes();
   const displayHour = hours % 12 === 0 ? 12 : hours % 12;
-  const timeText = `${displayHour}:${String(minutes).padStart(2, '0')}`;
+  const timeText = `${String(displayHour).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`;
   const dateText = date.toLocaleDateString('en-US', {
     weekday: 'short',
     month: 'short',
@@ -45,26 +57,27 @@ function formatOverlayTimeAndDate(date: Date): { timeText: string; dateText: str
   return { timeText, dateText };
 }
 
-export function PinCard({
+export const PinCard = React.memo(function PinCard({
   pin,
   index,
   isSelected,
   isHighlighted,
   isFavorite,
-  isDownloaded = false,
   isRecentlyApplied = false,
+  isActiveInLightbox = false,
+  activeWallpaperLabel = null,
   lockscreenSim,
   isSelectMode,
   gridDensity = 'compact',
   onToggleSelect,
+  onLongPressSelect,
   onToggleFavorite,
   onOpenLightbox,
+  onOpenInStudio,
   onDimensionsLoaded,
 }: PinCardProps) {
-  // Fast CDN preview (/736x/ or fallback) for grid thumbnails while keeping pin.imageUrl (/originals/) for Lightbox & Downloads
-  const fastGridUrl = pin.imageUrl.includes('i.pinimg.com/')
-    ? pin.fallbackUrl || pin.imageUrl
-    : pin.imageUrl;
+  // Fast CDN preview (/736x/ or fallback) for grid thumbnails while keeping pin.imageUrl (/originals/) for Fullscreen Preview & Downloads
+  const fastGridUrl = getFastGridThumbnailUrl(pin);
   const [imgSrc, setImgSrc] = useState(fastGridUrl);
   const [fallbackStep, setFallbackStep] = useState<0 | 1 | 2>(0);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -72,7 +85,66 @@ export function PinCard({
   const [naturalDims, setNaturalDims] = useState<{ width: number; height: number } | null>(
     null
   );
+  const [amoledStats, setAmoledStats] = useState<AmoledAnalysisResult | null>(() =>
+    getCachedAmoledAnalysis(pin.fallbackUrl || pin.imageUrl)
+  );
   const [now, setNow] = useState<Date>(() => new Date());
+
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  // Long-press gesture state for entering selection mode on mobile/touch
+  const longPressTimerRef = useRef<number | null>(null);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  // Keep image source in sync if the pin's lightweight grid thumbnail URL updates
+  useEffect(() => {
+    setImgSrc(fastGridUrl);
+    setFallbackStep(0);
+    setImgFailed(false);
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0 && el.currentSrc === fastGridUrl) {
+      setImgLoaded(true);
+    } else {
+      setImgLoaded(false);
+    }
+  }, [fastGridUrl]);
+
+  // Immediately mark loaded if browser already has the thumbnail decoded in cache
+  useEffect(() => {
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setImgLoaded(true);
+    }
+  }, [imgSrc]);
+
+  // Fast, non-blocking idle AMOLED pure-black pixel measurement for dark candidate wallpapers
+  useEffect(() => {
+    if (!imgLoaded || imgFailed || pin.mediaType === 'video' || pin.videoUrl) return;
+    if (amoledStats) return;
+
+    const hex = (pin.dominantColor || '').replace('#', '').trim();
+    let isDarkCandidate =
+      isAmoledWallpaper(pin) ||
+      (typeof pin.amoledBlackPercent === 'number' && pin.amoledBlackPercent >= 20);
+    if (!isDarkCandidate && /^[0-9a-f]{6}$/i.test(hex)) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      isDarkCandidate = luma <= 64;
+    }
+    if (!isDarkCandidate) return;
+
+    let cancelled = false;
+    void analyzePinAmoledPixels(pin, { priority: 'idle' }).then((result) => {
+      if (!cancelled && result) {
+        setAmoledStats(result);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imgLoaded, imgFailed, pin, amoledStats]);
 
   useEffect(() => {
     if (!lockscreenSim) return;
@@ -81,22 +153,127 @@ export function PinCard({
     return () => window.clearInterval(id);
   }, [lockscreenSim]);
 
-  const displayWidth = naturalDims?.width || pin.width || 1080;
-  const displayHeight = naturalDims?.height || pin.height || 1920;
-  const resTier = getTrueResolutionTier(displayWidth, displayHeight);
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
+
+  const prefersReducedMotion = useReducedMotion();
+  const entranceDelay = prefersReducedMotion ? 0 : Math.min(index % 12, 11) * 0.025;
+  const [isClosingMorph, setIsClosingMorph] = useState(false);
+  const wasActiveInLightboxRef = useRef(isActiveInLightbox);
+
+  useEffect(() => {
+    if (wasActiveInLightboxRef.current && !isActiveInLightbox) {
+      setIsClosingMorph(true);
+      const timer = window.setTimeout(() => {
+        setIsClosingMorph(false);
+      }, 400);
+      wasActiveInLightboxRef.current = isActiveInLightbox;
+      return () => window.clearTimeout(timer);
+    }
+    wasActiveInLightboxRef.current = isActiveInLightbox;
+  }, [isActiveInLightbox]);
+
+  // Preserve full-resolution metadata dimensions; only adopt loaded naturalDims when larger than reported metadata
+  const reportedArea = (pin.width || 0) * (pin.height || 0);
+  const naturalArea = naturalDims ? naturalDims.width * naturalDims.height : 0;
+  const useNaturalDims = Boolean(naturalDims && (reportedArea <= 0 || naturalArea > reportedArea));
+  const displayWidth = useNaturalDims && naturalDims ? naturalDims.width : pin.width || 1080;
+  const displayHeight = useNaturalDims && naturalDims ? naturalDims.height : pin.height || 1920;
+  const trueResTier = getTrueResolutionTier(displayWidth, displayHeight);
+  const resolvedAmoledPct = amoledStats
+    ? amoledStats.amoledBlackPercent
+    : typeof pin.amoledBlackPercent === 'number' && Number.isFinite(pin.amoledBlackPercent)
+      ? Math.max(0, Math.min(100, Math.round(pin.amoledBlackPercent)))
+      : null;
+  const qualifiesAmoled = amoledStats
+    ? amoledStats.qualifiesAmoled
+    : resolvedAmoledPct !== null
+      ? resolvedAmoledPct >= 20
+      : isAmoledWallpaper(pin);
   const isDense = gridDensity === 'compact' || gridDensity === 'ultra';
   const isUltra = gridDensity === 'ultra';
+  const unifiedMetricLabel =
+    !isUltra && qualifiesAmoled
+      ? resolvedAmoledPct !== null && resolvedAmoledPct >= 20
+        ? `${trueResTier} · ${resolvedAmoledPct}% AMOLED`
+        : `${trueResTier} · AMOLED`
+      : trueResTier;
+  const hasDualPair = !isUltra && Boolean(resolveDualPairForPin(pin));
   const { timeText, dateText } = formatOverlayTimeAndDate(now);
+  const showSelectionChrome = isSelectMode || isSelected;
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressStartPosRef.current = null;
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only trigger long-press for primary touch/mouse button
+    if (e.button !== 0) return;
+    // Ignore presses starting on the heart button
+    if ((e.target as HTMLElement).closest('button')) return;
+
+    pressStartPosRef.current = { x: e.clientX, y: e.clientY };
+    cancelLongPress();
+    longPressTimerRef.current = window.setTimeout(() => {
+      suppressNextClickRef.current = true;
+      longPressTimerRef.current = null;
+      if (onLongPressSelect) {
+        onLongPressSelect(pin.id);
+      } else {
+        onToggleSelect(pin.id);
+      }
+    }, 440);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Long-press drag cancel check
+    if (pressStartPosRef.current && longPressTimerRef.current !== null) {
+      const dx = Math.abs(e.clientX - pressStartPosRef.current.x);
+      const dy = Math.abs(e.clientY - pressStartPosRef.current.y);
+      if (dx > 8 || dy > 8) {
+        cancelLongPress();
+      }
+    }
+  };
+
+  const handlePointerLeave = () => {
+    cancelLongPress();
+  };
+
+  const handleCardActivate = () => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
+    if (isSelectMode) {
+      onToggleSelect(pin.id);
+      return;
+    }
+    onOpenLightbox({ ...pin, width: displayWidth, height: displayHeight }, true);
+  };
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     setImgLoaded(true);
     const nw = e.currentTarget.naturalWidth;
     const nh = e.currentTarget.naturalHeight;
     if (nw > 0 && nh > 0) {
-      setNaturalDims({ width: nw, height: nh });
-      // Do not overwrite high-res metadata with downscaled 736px grid preview dimensions
-      if (!imgSrc.includes('/736x/') && (nw !== pin.width || nh !== pin.height)) {
-        onDimensionsLoaded?.(pin.id, nw, nh);
+      const currentArea = (pin.width || 0) * (pin.height || 0);
+      const loadedArea = nw * nh;
+      // Never downgrade full-resolution 2K/4K metadata using a smaller grid thumbnail
+      if (currentArea <= 0 || loadedArea > currentArea) {
+        setNaturalDims({ width: nw, height: nh });
+        if (!imgSrc.includes('/736x/')) {
+          onDimensionsLoaded?.(pin.id, nw, nh);
+        }
       }
     }
   };
@@ -118,115 +295,183 @@ export function PinCard({
   };
 
   return (
-    <article
-      className={`group relative flex w-full min-w-0 flex-col overflow-hidden ${
-        isUltra ? 'rounded-[14px]' : 'rounded-[18px]'
-      } border transition-all duration-200 active:scale-[0.985] ${
-        isRecentlyApplied || isSelected || isHighlighted
-          ? 'border-[#D91B42] ring-2 ring-[#D91B42]/75 shadow-[0_0_24px_rgba(217,27,66,0.35)]'
-          : 'border-[#E5E7EB] hover:border-[#D1D5DB] dark:border-white/[0.08] dark:hover:border-white/[0.2]'
-      } bg-white shadow-sm dark:bg-[#171717]`}
+    <motion.article
+      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.92, y: 14 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: -8 }}
+      transition={{
+        duration: prefersReducedMotion ? 0 : 0.28,
+        delay: entranceDelay,
+        ease: [0.16, 1, 0.3, 1],
+      }}
+      style={
+        isClosingMorph
+          ? { position: 'relative', zIndex: 25 }
+          : { contain: 'style' }
+      }
+      className="group relative aspect-[9/19.5] w-full min-w-0 rounded-2xl md:hover:z-10"
     >
-      {/* Pure Minimal 9:16 Artwork Stage — Tap anywhere to open Wallpaper Preview Modal */}
       <div
         role="button"
         tabIndex={0}
-        onClick={() =>
-          onOpenLightbox({ ...pin, width: displayWidth, height: displayHeight }, false)
-        }
+        data-pin-card-id={pin.id}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={handlePointerLeave}
+        onPointerLeave={handlePointerLeave}
+        onContextMenu={(e) => {
+          if (isSelectMode || suppressNextClickRef.current) {
+            e.preventDefault();
+          }
+        }}
+        onClick={handleCardActivate}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
-            onOpenLightbox({ ...pin, width: displayWidth, height: displayHeight }, false);
+            handleCardActivate();
           }
         }}
-        aria-label={`Preview wallpaper ${pin.title}`}
-        className="relative aspect-[9/16] w-full cursor-pointer overflow-hidden focus-visible:outline-none"
-        style={{
-          backgroundColor: pin.dominantColor || '#171717',
-        }}
+        aria-label={
+          isSelectMode
+            ? `${isSelected ? 'Deselect' : 'Select'} wallpaper ${pin.title}`
+            : `Preview wallpaper ${pin.title}`
+        }
+        className={`relative h-full w-full cursor-pointer overflow-hidden rounded-2xl select-none shadow-sm transform-gpu transition-[transform,box-shadow] duration-200 ease-out motion-reduce:transition-none md:hover:scale-[1.03] md:hover:shadow-md active:scale-[0.98] motion-reduce:hover:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+          isActiveInLightbox
+            ? 'pointer-events-none'
+            : isSelected
+            ? 'ring-2 ring-[var(--pg-sage)] ring-offset-2 ring-offset-[var(--pg-canvas)] shadow-md'
+            : isRecentlyApplied || isHighlighted
+            ? 'ring-2 ring-[var(--pg-primary)]/75 ring-offset-1 ring-offset-[var(--pg-canvas)]'
+            : ''
+        }`}
       >
-        {/* Skeleton shimmer before image finishes loading */}
+        <motion.div
+          layoutId={prefersReducedMotion ? undefined : `pin-shared-media-${pin.id}`}
+          transition={{
+            layout: {
+              type: 'spring',
+              stiffness: 330,
+              damping: 32,
+              mass: 0.85,
+            },
+          }}
+          style={{
+            borderRadius: 16,
+            backgroundColor: pin.dominantColor || 'var(--pg-surface-alt)',
+          }}
+          className="relative h-full w-full overflow-hidden rounded-2xl"
+        >
+        {/* Subtle Material 3 shimmer backdrop while image streams in */}
         {!imgLoaded && !imgFailed && (
           <div
             aria-hidden="true"
-            className="absolute inset-0 animate-pulse bg-gradient-to-br from-white/5 via-white/10 to-white/5"
+            className="pg-skeleton-shimmer absolute inset-0 rounded-2xl"
           />
         )}
 
         {!imgFailed ? (
           <img
+            ref={imgRef}
             src={imgSrc}
             alt={pin.title}
-            loading={index < 8 ? 'eager' : 'lazy'}
-            fetchPriority={index < 6 ? 'high' : 'auto'}
+            loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
+            draggable={false}
             onLoad={handleImageLoad}
             onError={handleImageError}
-            className={`h-full w-full object-cover transition-all duration-300 group-hover:scale-[1.03] ${
-              imgLoaded ? 'opacity-100' : 'opacity-0'
+            className={`h-full w-full object-cover object-center transform-gpu transition-[filter,transform,opacity] duration-500 ease-out motion-reduce:transition-opacity md:group-hover:scale-[1.04] motion-reduce:group-hover:scale-100 ${
+              imgLoaded
+                ? 'opacity-100 blur-0 scale-100'
+                : 'opacity-0 blur-md scale-[1.04]'
             }`}
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center gap-2 p-3 text-center text-white/80">
-            <ImageOff className="h-6 w-6 opacity-70" aria-hidden="true" />
-            <span className="line-clamp-2 text-[11px] font-medium">{pin.title}</span>
+          <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[var(--pg-surface-alt)] p-3 text-center text-[var(--pg-ink)]">
+            <ImageOff className="h-5 w-5 text-[var(--pg-muted)]" aria-hidden="true" />
+            <span className="line-clamp-2 text-[10px] font-semibold">{pin.title}</span>
           </div>
         )}
 
-        {/* Live Realistic Lockscreen Clock + Date & Bottom Flashlight/Camera Shortcuts */}
-        {lockscreenSim && !imgFailed && (
+        {/* Selected subtle tint scrim */}
+        {isSelected && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-[5] flex flex-col items-center justify-between bg-gradient-to-b from-black/50 via-transparent to-black/60 px-2.5 py-2.5 text-white select-none"
-          >
-            <div className="mt-2 flex flex-col items-center text-center drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)]">
-              <Lock className="mb-0.5 h-2.5 w-2.5 text-white/80" />
-              <span
-                className={`${
-                  isUltra ? 'text-[8px]' : 'text-[9px] sm:text-[10px]'
-                } font-medium tracking-wide text-white/85`}
-              >
-                {dateText}
-              </span>
-              <span
-                className={`font-display ${
-                  isUltra
-                    ? 'text-xl'
-                    : isDense
-                    ? 'text-2xl sm:text-3xl'
-                    : 'text-3xl sm:text-4xl'
-                } font-bold tracking-tight leading-none mt-0.5 text-white/85`}
-              >
-                {timeText}
-              </span>
-            </div>
-
-            <div className="flex w-full flex-col gap-1.5">
-              <div className="flex w-full items-center justify-between px-0.5">
-                <span
-                  className={`flex ${
-                    isUltra ? 'h-5 w-5' : 'h-6.5 w-6.5 sm:h-7 sm:w-7'
-                  } items-center justify-center rounded-full border border-white/25 bg-black/45 text-white/90 backdrop-blur-md`}
-                >
-                  <Flashlight className={isUltra ? 'h-2.5 w-2.5' : 'h-3 w-3'} />
-                </span>
-                <span
-                  className={`flex ${
-                    isUltra ? 'h-5 w-5' : 'h-6.5 w-6.5 sm:h-7 sm:w-7'
-                  } items-center justify-center rounded-full border border-white/25 bg-black/45 text-white/90 backdrop-blur-md`}
-                >
-                  <Camera className={isUltra ? 'h-2.5 w-2.5' : 'h-3 w-3'} />
-                </span>
-              </div>
-              <div className="mx-auto h-0.5 w-8 sm:w-10 rounded-full bg-white/80 shadow-xs" />
-            </div>
-          </div>
+            className="pointer-events-none absolute inset-0 z-[3] bg-[var(--pg-sage)]/18 transition-opacity"
+          />
         )}
 
-        {/* Batch Selection Checkbox (VISIBLE ONLY WHEN isSelectMode IS TRUE) */}
-        {isSelectMode && (
+        {/* Live Realistic Translucent Lockscreen Clock + Date & Bottom Flashlight/Camera Indicators */}
+        <AnimatePresence>
+          {lockscreenSim && !imgFailed && (
+            <motion.div
+              key="grid-lockscreen-overlay"
+              initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              aria-hidden="true"
+              className={`pointer-events-none absolute inset-0 z-[5] flex flex-col items-center justify-between bg-gradient-to-b from-black/48 via-transparent to-black/58 text-white select-none ${
+                isUltra ? 'px-1.5 py-2' : 'px-2.5 py-3'
+              }`}
+            >
+              <div
+                className={`${
+                  isUltra ? 'mt-1' : 'mt-2'
+                } flex w-full flex-col items-center text-center drop-shadow-[0_2px_10px_rgba(0,0,0,0.78)]`}
+              >
+                <Lock className={`${isUltra ? 'mb-0.5 h-2 w-2' : 'mb-0.5 h-2.5 w-2.5'} text-white/85`} />
+                <span
+                  className={`${
+                    isUltra
+                      ? 'text-[7px] leading-tight'
+                      : isDense
+                        ? 'text-[8.5px] sm:text-[9.5px] leading-tight'
+                        : 'text-[10px] sm:text-[11px] leading-tight'
+                  } max-w-full truncate font-semibold tracking-wide text-white/90`}
+                >
+                  {dateText}
+                </span>
+                <span
+                  className={`font-display tabular-nums ${
+                    isUltra
+                      ? 'text-[17px]'
+                      : isDense
+                        ? 'text-[22px] sm:text-[26px]'
+                        : 'text-3xl sm:text-4xl'
+                  } font-bold tracking-tight leading-none mt-0.5 text-white`}
+                >
+                  {timeText}
+                </span>
+              </div>
+
+              <div className="flex w-full flex-col gap-1.5">
+                <div className="flex items-center justify-between px-1">
+                  <span
+                    className={`flex ${
+                      isUltra ? 'h-4 w-4' : 'h-5 w-5 sm:h-6 sm:w-6'
+                    } items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-md border border-white/20`}
+                  >
+                    <Flashlight className={isUltra ? 'h-2 w-2' : 'h-2.5 w-2.5'} />
+                  </span>
+                  <span
+                    className={`flex ${
+                      isUltra ? 'h-4 w-4' : 'h-5 w-5 sm:h-6 sm:w-6'
+                    } items-center justify-center rounded-full bg-black/45 text-white/90 backdrop-blur-md border border-white/20`}
+                  >
+                    <Camera className={isUltra ? 'h-2 w-2' : 'h-2.5 w-2.5'} />
+                  </span>
+                </div>
+                <div className={`mx-auto h-0.5 ${isUltra ? 'w-6' : 'w-9'} rounded-full bg-white/80`} />
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Selection Mode Checkmark Badge (Revealed ONLY when Select mode is active or card is selected) */}
+        {showSelectionChrome && (
           <button
             type="button"
             onClick={(e) => {
@@ -235,96 +480,141 @@ export function PinCard({
             }}
             aria-label={isSelected ? `Deselect ${pin.title}` : `Select ${pin.title}`}
             aria-pressed={isSelected}
-            title={
+            className={`absolute top-2 left-2 z-20 flex h-6 w-6 items-center justify-center rounded-full border-[1.5px] transition-all duration-150 active:scale-90 cursor-pointer ${
               isSelected
-                ? 'Deselect wallpaper (S)'
-                : 'Select wallpaper for bulk ZIP download (S)'
-            }
-            className="absolute top-2 left-2 z-10 flex h-8 w-8 items-center justify-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-          >
-            <span
-              className={`flex h-6 w-6 items-center justify-center rounded-lg border-2 transition-all duration-150 ${
-                isSelected
-                  ? 'scale-105 border-[#D91B42] bg-[#D91B42] text-white shadow-md'
-                  : 'border-white/90 bg-black/45 text-transparent shadow-sm backdrop-blur-md hover:border-white hover:bg-black/65'
-              }`}
-            >
-              <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
-            </span>
-          </button>
-        )}
-
-        {/* Top-Right: Favorite Heart Toggle (Hidden when lockscreenSim is active) */}
-        {!lockscreenSim && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onToggleFavorite({ ...pin, width: displayWidth, height: displayHeight });
-            }}
-            aria-label={
-              isFavorite
-                ? `Remove ${pin.title} from Saved Vault`
-                : `Save ${pin.title} to Vault`
-            }
-            aria-pressed={isFavorite}
-            title={isFavorite ? 'Remove from Saved Wallpapers' : 'Save to Wallpaper Vault'}
-            className={`absolute top-2 right-2 z-10 flex ${
-              isUltra ? 'h-7 w-7 rounded-lg' : 'h-8 w-8 rounded-xl'
-            } items-center justify-center border backdrop-blur-md transition-all duration-150 active:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-              isFavorite
-                ? 'border-[#D91B42] bg-[#D91B42] text-white shadow-[0_4px_12px_rgba(217,27,66,0.45)]'
-                : 'border-white/20 bg-black/50 text-white/90 hover:border-white/45 hover:bg-black/70 hover:text-white'
+                ? 'border-white bg-[var(--pg-sage)] text-[var(--pg-sage-ink)] shadow-md scale-100'
+                : 'border-white/85 bg-black/35 text-transparent backdrop-blur-md hover:bg-black/50'
             }`}
           >
-            <Heart
-              className={`${isUltra ? 'h-3.5 w-3.5' : 'h-4 w-4'} transition-transform duration-150 ${
-                isFavorite ? 'fill-current scale-110' : ''
-              }`}
-              aria-hidden="true"
-            />
+            <Check className="h-3.5 w-3.5 stroke-[3]" aria-hidden="true" />
           </button>
         )}
 
-        {/* Bottom-Left Corner: Honest Resolution Badge (Hidden when lockscreenSim is active) */}
-        {!lockscreenSim && (
-          <div className="pointer-events-none absolute left-2 bottom-2 z-10 max-w-[calc(100%-1rem)]">
+        {/* Subtle translucent Active Wallpaper indicator when currently applied */}
+        {!showSelectionChrome && !lockscreenSim && activeWallpaperLabel && (
+          <span
+            aria-label={`Active ${activeWallpaperLabel} wallpaper`}
+            className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-[var(--pg-sage)]/95 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-[var(--pg-sage-ink)] shadow-sm backdrop-blur-md"
+          >
+            <Check className="h-2.5 w-2.5 stroke-[3]" aria-hidden="true" />
+            <span>{activeWallpaperLabel}</span>
+          </span>
+        )}
+
+        {/* Subtle translucent Video indicator ONLY on video wallpaper pins */}
+        {!showSelectionChrome &&
+          !lockscreenSim &&
+          !activeWallpaperLabel &&
+          (pin.mediaType === 'video' || Boolean(pin.videoUrl)) && (
             <span
-              className={`inline-flex max-w-full items-center gap-1 truncate rounded-lg border border-white/15 bg-black/70 ${
-                isUltra ? 'px-1.5 py-0.5 text-[9px]' : 'px-2 py-0.5 text-[10px]'
-              } font-mono font-semibold text-white/95 backdrop-blur-md tabular-nums shadow-md`}
+              aria-label="Video wallpaper"
+              className="pointer-events-none absolute top-2 left-2 z-10 inline-flex items-center gap-1 rounded-full bg-black/45 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white/95 backdrop-blur-md"
             >
-              <span
-                className={
-                  resTier === '4K'
-                    ? 'text-amber-300 font-bold'
-                    : resTier === '2K'
-                    ? 'text-emerald-300 font-bold'
-                    : resTier === 'FHD'
-                    ? 'text-white font-bold'
-                    : 'text-zinc-300 font-bold'
-                }
-              >
-                {resTier}
-              </span>
-              {!isDense && (
-                <>
-                  <span className="opacity-50 hidden sm:inline">·</span>
-                  <span className="truncate hidden sm:inline">
-                    {displayWidth}×{displayHeight}
-                  </span>
-                </>
-              )}
-              {isDownloaded && (
-                <CheckCircle2
-                  className="h-2.5 w-2.5 text-emerald-400 shrink-0"
-                  aria-label="Previously downloaded"
-                />
-              )}
+              <Film className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>Loop</span>
             </span>
+          )}
+
+        {/* Uniform bottom gradient scrim for crisp 4K / 2K / AMOLED / DUAL badges and aligned heart button */}
+        {!imgFailed && !lockscreenSim && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-[4] h-24 bg-gradient-to-t from-black/82 via-black/32 to-transparent"
+          />
+        )}
+
+        {/* Unified bottom bar: consistent resolution/AMOLED metric + DUAL badge left, action buttons right */}
+        {!showSelectionChrome && !lockscreenSim && (
+          <div
+            className="absolute inset-x-1.5 bottom-1.5 sm:inset-x-2 sm:bottom-2 z-10 flex items-end justify-between gap-1"
+          >
+            <div className="pointer-events-none flex min-w-0 flex-wrap-reverse items-center gap-1">
+              <span
+                aria-label={
+                  qualifiesAmoled && resolvedAmoledPct !== null
+                    ? `${trueResTier} resolution, ${resolvedAmoledPct}% AMOLED true-black pixels`
+                    : `Wallpaper tier ${unifiedMetricLabel}`
+                }
+                className={`inline-flex shrink-0 items-center rounded-full font-mono font-bold tracking-wide shadow-sm backdrop-blur-md border tabular-nums whitespace-nowrap ${
+                  isUltra
+                    ? 'px-1.5 py-0.5 text-[7.5px]'
+                    : isDense
+                      ? 'px-1.5 py-0.5 text-[7.5px] sm:text-[8.5px]'
+                      : 'px-2 py-0.5 text-[9px]'
+                } ${
+                  qualifiesAmoled
+                    ? 'bg-black/75 text-emerald-300 border-emerald-400/30'
+                    : 'bg-black/65 text-white border-white/15'
+                }`}
+              >
+                {unifiedMetricLabel}
+              </span>
+              {hasDualPair && (
+                <span
+                  aria-label="Dual Lock and Home wallpaper pair"
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-full bg-black/68 font-mono font-bold tracking-wider text-sky-200 shadow-sm backdrop-blur-md border border-sky-300/25 whitespace-nowrap ${
+                    isDense ? 'px-1.5 py-0.5 text-[7.5px] sm:text-[8px]' : 'px-1.5 py-0.5 text-[8.5px]'
+                  }`}
+                >
+                  <Layers className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>DUAL</span>
+                </span>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {onOpenInStudio && !isUltra && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenInStudio({ ...pin, width: displayWidth, height: displayHeight });
+                  }}
+                  aria-label={`Edit ${pin.title} in Wallpaper Studio`}
+                  title="Edit in Studio"
+                  className={`shrink-0 flex ${
+                    isDense ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 w-8'
+                  } items-center justify-center rounded-full bg-black/40 text-white/92 backdrop-blur-md transition-all duration-200 hover:bg-black/65 hover:text-white active:scale-90 cursor-pointer`}
+                >
+                  <Sliders
+                    className={isDense ? 'h-3 w-3 sm:h-3.5 sm:w-3.5' : 'h-3.5 w-3.5'}
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onToggleFavorite(pin);
+                }}
+                aria-label={
+                  isFavorite
+                    ? `Remove ${pin.title} from favorites`
+                    : `Save ${pin.title} to favorites`
+                }
+                aria-pressed={isFavorite}
+                className={`shrink-0 flex ${
+                  isUltra ? 'h-6 w-6' : isDense ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 w-8'
+                } items-center justify-center rounded-full backdrop-blur-md transition-all duration-200 active:scale-90 cursor-pointer ${
+                  isFavorite
+                    ? 'bg-[var(--pg-primary)]/95 text-white shadow-sm'
+                    : 'bg-black/40 text-white/95 hover:bg-black/60'
+                }`}
+              >
+                <Heart
+                  className={`${
+                    isUltra ? 'h-3 w-3' : isDense ? 'h-3.5 w-3.5 sm:h-4 sm:w-4' : 'h-4 w-4'
+                  } ${isFavorite ? 'fill-current' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
           </div>
         )}
+        </motion.div>
       </div>
-    </article>
+    </motion.article>
   );
-}
+});

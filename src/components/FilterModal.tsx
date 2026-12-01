@@ -3,6 +3,7 @@ import {
   Grid3x3,
   Palette,
   RotateCcw,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Vibrate,
@@ -17,14 +18,14 @@ import {
 
 export const COLOR_PALETTE_SWATCHES = [
   { id: null, label: 'All Colors', hex: '#6B7280' },
-  { id: 'amoled', label: 'AMOLED Black', hex: '#050505' },
-  { id: 'navy', label: 'Midnight Navy', hex: '#1E3A8A' },
-  { id: 'cyberpunk', label: 'Cyberpunk Neon', hex: '#06B6D4' },
-  { id: 'gold', label: 'Sunset Gold', hex: '#F59E0B' },
-  { id: 'emerald', label: 'Emerald Forest', hex: '#059669' },
+  { id: 'amoled', label: 'Pure Black (#000000)', hex: '#000000' },
+  { id: 'crimson', label: 'Crimson', hex: '#DC2626' },
+  { id: 'cobalt', label: 'Cobalt Blue', hex: '#2563EB' },
+  { id: 'emerald', label: 'Emerald', hex: '#10B981' },
+  { id: 'gold', label: 'Warm Gold', hex: '#F59E0B' },
+  { id: 'monochrome', label: 'Monochrome', hex: '#71717A' },
   { id: 'purple', label: 'Royal Purple', hex: '#7C3AED' },
-  { id: 'crimson', label: 'Crimson Red', hex: '#D91B42' },
-  { id: 'silver', label: 'Minimalist Silver', hex: '#9CA3AF' },
+  { id: 'cyberpunk', label: 'Cyberpunk Neon', hex: '#06B6D4' },
 ];
 
 interface FilterModalProps {
@@ -42,6 +43,9 @@ interface FilterModalProps {
   onGridDensityChange: (density: GridDensity) => void;
   hdOnly: boolean;
   onToggleHdOnly: () => void;
+  cleanFeedEnabled: boolean;
+  onToggleCleanFeed: () => void;
+  blockedDomains?: string[];
   isSelectMode: boolean;
   onToggleSelectMode: () => void;
   hapticsEnabled?: boolean;
@@ -54,7 +58,10 @@ interface FilterModalProps {
 }
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
+  { value: 'fresh', label: 'Fresh Mix (Unseen First)' },
   { value: 'popular', label: 'Popular & Trending' },
+  { value: 'newest', label: 'Newest Additions' },
+  { value: 'amoled', label: 'AMOLED % (Darkest First)' },
   { value: 'vertical-first', label: '9:16 Phone Wallpapers First' },
   { value: 'highest-res', label: 'Highest 4K / HD Resolution' },
   { value: 'best-match', label: 'Best Match' },
@@ -101,6 +108,9 @@ export function FilterModal({
   onGridDensityChange,
   hdOnly,
   onToggleHdOnly,
+  cleanFeedEnabled,
+  onToggleCleanFeed,
+  blockedDomains = ['amazon', 'flipkart', 'myntra', 'temu', 'shutterstock'],
   isSelectMode,
   onToggleSelectMode,
   hapticsEnabled = true,
@@ -114,14 +124,20 @@ export function FilterModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="relative w-full max-w-full sm:max-w-lg rounded-t-[24px] sm:rounded-[20px] border border-[#E5E7EB] bg-white p-5 sm:p-6 shadow-2xl dark:border-white/10 dark:bg-[#101010] text-[#111827] dark:text-[#F9FAFB] max-h-[85vh] overflow-y-auto">
-        <div className="flex items-center justify-between border-b border-[#E5E7EB] pb-4 dark:border-white/[0.08]">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-end sm:items-center sm:justify-center bg-[var(--pg-backdrop)] backdrop-blur-sm p-0 sm:p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-full sm:max-w-lg rounded-t-[24px] sm:rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] p-5 sm:p-6 shadow-pg-xl text-[var(--pg-ink)] max-h-[88vh] overflow-y-auto"
+      >
+        <div className="flex items-center justify-between border-b-[1.5px] border-[var(--pg-border)] pb-4">
           <div className="flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#D91B42]/15 text-[#D91B42]">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)] shadow-pg-sm">
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
             </span>
-            <h2 className="font-display text-base font-bold tracking-tight">
+            <h2 className="font-display text-base font-extrabold tracking-tight text-[var(--pg-ink)]">
               Filters, Resolution &amp; Grid Density
             </h2>
           </div>
@@ -129,7 +145,7 @@ export function FilterModal({
             type="button"
             onClick={onClose}
             aria-label="Close filters modal"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-[#6B7280] hover:bg-[#F3F4F6] hover:text-[#111827] dark:text-[#9CA3AF] dark:hover:bg-[#171717] dark:hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:border-[var(--pg-primary)] hover:bg-[var(--pg-primary)] hover:text-[var(--pg-primary-ink)] active:scale-95 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -138,9 +154,9 @@ export function FilterModal({
         <div className="mt-5 space-y-5">
           {/* Grid Density / Columns Selector */}
           <div>
-            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2.5">
-              <Grid3x3 className="h-3.5 w-3.5 text-[#D91B42]" />
-              <span>Gallery Grid Density (Show More Wallpapers)</span>
+            <label className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2.5">
+              <Grid3x3 className="h-3.5 w-3.5 text-[var(--pg-sage)]" />
+              <span>Gallery Grid Density</span>
             </label>
             <div className="grid grid-cols-3 gap-2">
               {GRID_DENSITY_OPTIONS.map((opt) => {
@@ -150,14 +166,20 @@ export function FilterModal({
                     key={opt.value}
                     type="button"
                     onClick={() => onGridDensityChange(opt.value)}
-                    className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-all ${
+                    className={`flex flex-col items-start rounded-2xl border-[1.5px] p-2.5 text-left shadow-pg-sm transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'border-[#D91B42] bg-[#D91B42]/15 text-[#D91B42] ring-1 ring-[#D91B42]/50'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB] dark:hover:bg-[#1E222B]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
-                    <span className="text-xs font-bold">{opt.label}</span>
-                    <span className="mt-0.5 text-[10px] opacity-75">{opt.sublabel}</span>
+                    <span className="text-xs font-extrabold">{opt.label}</span>
+                    <span
+                      className={`mt-0.5 text-[10px] font-medium ${
+                        active ? 'opacity-85' : 'text-[var(--pg-muted)]'
+                      }`}
+                    >
+                      {opt.sublabel}
+                    </span>
                   </button>
                 );
               })}
@@ -165,9 +187,9 @@ export function FilterModal({
           </div>
 
           {/* Minimum Resolution Tier Filter */}
-          <div className="border-t border-[#E5E7EB] pt-4 dark:border-white/[0.08]">
-            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2.5">
-              <Sparkles className="h-3.5 w-3.5 text-[#D91B42]" />
+          <div className="border-t-[1.5px] border-[var(--pg-border-subtle)] pt-4">
+            <label className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2.5">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--pg-amber)]" />
               <span>Resolution Tier Filter</span>
             </label>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -178,10 +200,10 @@ export function FilterModal({
                     key={opt.value}
                     type="button"
                     onClick={() => onResolutionFilterChange(opt.value)}
-                    className={`rounded-xl border px-3 py-2 text-xs font-semibold transition-all text-left truncate ${
+                    className={`rounded-full border-[1.5px] px-3 py-2 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] text-left truncate cursor-pointer ${
                       active
-                        ? 'border-[#D91B42] bg-[#D91B42]/15 text-[#D91B42]'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
                     {opt.label}
@@ -192,9 +214,9 @@ export function FilterModal({
           </div>
 
           {/* Color Palette Aesthetic Filter */}
-          <div className="border-t border-[#E5E7EB] pt-4 dark:border-white/[0.08]">
-            <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2.5">
-              <Palette className="h-3.5 w-3.5 text-[#D91B42]" />
+          <div className="border-t-[1.5px] border-[var(--pg-border-subtle)] pt-4">
+            <label className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2.5">
+              <Palette className="h-3.5 w-3.5 text-[var(--pg-primary)]" />
               <span>Color Palette Aesthetic Filter</span>
             </label>
             <div className="grid grid-cols-3 gap-2">
@@ -205,17 +227,17 @@ export function FilterModal({
                     key={swatch.label}
                     type="button"
                     onClick={() => onColorPaletteChange(swatch.id)}
-                    className={`flex min-w-0 items-center gap-2 rounded-xl border p-2 text-left transition-all ${
+                    className={`flex min-w-0 items-center gap-2 rounded-full border-[1.5px] px-2.5 py-2 text-left shadow-pg-sm transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'border-[#D91B42] bg-[#D91B42]/15 text-[#D91B42] ring-1 ring-[#D91B42]/50'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
                     <span
-                      className="h-4 w-4 shrink-0 rounded-full border border-white/30 shadow-xs"
+                      className="h-4 w-4 shrink-0 rounded-full border border-black/15"
                       style={{ backgroundColor: swatch.hex }}
                     />
-                    <span className="text-[11px] font-semibold truncate">{swatch.label}</span>
+                    <span className="text-[11px] font-bold truncate">{swatch.label}</span>
                   </button>
                 );
               })}
@@ -223,8 +245,8 @@ export function FilterModal({
           </div>
 
           {/* Sort By */}
-          <div className="border-t border-[#E5E7EB] pt-4 dark:border-white/[0.08]">
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2">
+          <div className="border-t-[1.5px] border-[var(--pg-border-subtle)] pt-4">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2">
               Sort Wallpapers
             </label>
             <div className="grid grid-cols-1 gap-2">
@@ -235,14 +257,14 @@ export function FilterModal({
                     key={opt.value}
                     type="button"
                     onClick={() => onSortChange(opt.value)}
-                    className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-semibold transition-all ${
+                    className={`flex items-center justify-between rounded-2xl border-[1.5px] px-3.5 py-2.5 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] cursor-pointer ${
                       active
-                        ? 'border-[#D91B42] bg-[#D91B42]/15 text-[#D91B42]'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
                     <span>{opt.label}</span>
-                    {active && <span className="h-2 w-2 rounded-full bg-[#D91B42]" />}
+                    {active && <span className="h-2.5 w-2.5 rounded-full bg-white/90" />}
                   </button>
                 );
               })}
@@ -251,7 +273,7 @@ export function FilterModal({
 
           {/* Aspect Ratio Filter */}
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2">
+            <label className="block text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2">
               Aspect Ratio Filter
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -262,10 +284,10 @@ export function FilterModal({
                     key={opt.value}
                     type="button"
                     onClick={() => onAspectChange(opt.value)}
-                    className={`rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all text-left truncate ${
+                    className={`rounded-full border-[1.5px] px-3.5 py-2.5 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.98] text-left truncate cursor-pointer ${
                       active
-                        ? 'border-[#D91B42] bg-[#D91B42]/15 text-[#D91B42]'
-                        : 'border-[#E5E7EB] bg-[#F9FAFB] text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB]'
+                        ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
+                        : 'border-[var(--pg-border)] bg-[var(--pg-surface-white)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-alt)]'
                     }`}
                   >
                     {opt.label}
@@ -275,14 +297,43 @@ export function FilterModal({
             </div>
           </div>
 
-          {/* Toggles: HD Only, Batch Select Mode, & Haptic Feedback */}
-          <div className="space-y-3 pt-3 border-t border-[#E5E7EB] dark:border-white/[0.08]">
+          {/* Toggles: Clean Feed, HD Only, Batch Select Mode, & Haptic Feedback */}
+          <div className="space-y-3 pt-3 border-t-[1.5px] border-[var(--pg-border-subtle)]">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#111827] dark:text-white">
+                <span className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--pg-ink)]">
+                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--pg-sage)]" />
+                  <span>Clean Feed (No AI / Ads)</span>
+                </span>
+                <span className="block text-[11px] font-medium text-[var(--pg-muted)]">
+                  Hides product ads ({blockedDomains.slice(0, 4).join(', ')}, …), AI spam &amp; non-portrait tiles
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={cleanFeedEnabled}
+                onClick={onToggleCleanFeed}
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-[1.5px] transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+                  cleanFeedEnabled
+                    ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)]'
+                    : 'border-[var(--pg-border)] bg-[var(--pg-surface-alt)]'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 mt-0.5 transform rounded-full bg-[var(--pg-surface-white)] shadow-sm transition duration-200 ease-in-out ${
+                    cleanFeedEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 pt-2">
+              <div className="min-w-0">
+                <span className="block text-xs font-extrabold text-[var(--pg-ink)]">
                   HD &amp; 4K Originals Only
                 </span>
-                <span className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">
+                <span className="text-[11px] font-medium text-[var(--pg-muted)]">
                   Filter out standard resolution thumbnails
                 </span>
               </div>
@@ -291,13 +342,15 @@ export function FilterModal({
                 role="switch"
                 aria-checked={hdOnly}
                 onClick={onToggleHdOnly}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D91B42] ${
-                  hdOnly ? 'bg-[#D91B42]' : 'bg-[#D1D5DB] dark:bg-[#2A303C]'
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-[1.5px] transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+                  hdOnly
+                    ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)]'
+                    : 'border-[var(--pg-border)] bg-[var(--pg-surface-alt)]'
                 }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                    hdOnly ? 'translate-x-5' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-5 w-5 mt-0.5 transform rounded-full bg-[var(--pg-surface-white)] shadow-sm transition duration-200 ease-in-out ${
+                    hdOnly ? 'translate-x-5.5' : 'translate-x-0.5'
                   }`}
                 />
               </button>
@@ -305,10 +358,10 @@ export function FilterModal({
 
             <div className="flex items-center justify-between gap-3 pt-2">
               <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#111827] dark:text-white">
+                <span className="block text-xs font-extrabold text-[var(--pg-ink)]">
                   Batch Selection Mode
                 </span>
-                <span className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">
+                <span className="text-[11px] font-medium text-[var(--pg-muted)]">
                   Show checkboxes on wallpaper cards for bulk ZIP downloading
                 </span>
               </div>
@@ -317,13 +370,15 @@ export function FilterModal({
                 role="switch"
                 aria-checked={isSelectMode}
                 onClick={onToggleSelectMode}
-                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D91B42] ${
-                  isSelectMode ? 'bg-[#D91B42]' : 'bg-[#D1D5DB] dark:bg-[#2A303C]'
+                className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-[1.5px] transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+                  isSelectMode
+                    ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)]'
+                    : 'border-[var(--pg-border)] bg-[var(--pg-surface-alt)]'
                 }`}
               >
                 <span
-                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                    isSelectMode ? 'translate-x-5' : 'translate-x-0'
+                  className={`pointer-events-none inline-block h-5 w-5 mt-0.5 transform rounded-full bg-[var(--pg-surface-white)] shadow-sm transition duration-200 ease-in-out ${
+                    isSelectMode ? 'translate-x-5.5' : 'translate-x-0.5'
                   }`}
                 />
               </button>
@@ -332,11 +387,11 @@ export function FilterModal({
             {onToggleHaptics && (
               <div className="flex items-center justify-between gap-3 pt-2">
                 <div className="min-w-0">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#111827] dark:text-white">
-                    <Vibrate className="h-3.5 w-3.5 text-[#D91B42]" />
+                  <span className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--pg-ink)]">
+                    <Vibrate className="h-3.5 w-3.5 text-[var(--pg-primary)]" />
                     <span>Haptic Feedback</span>
                   </span>
-                  <span className="text-[11px] text-[#6B7280] dark:text-[#9CA3AF]">
+                  <span className="text-[11px] font-medium text-[var(--pg-muted)]">
                     Short vibration pulse when selecting or downloading wallpapers
                   </span>
                 </div>
@@ -345,13 +400,15 @@ export function FilterModal({
                   role="switch"
                   aria-checked={hapticsEnabled}
                   onClick={onToggleHaptics}
-                  className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D91B42] ${
-                    hapticsEnabled ? 'bg-[#D91B42]' : 'bg-[#D1D5DB] dark:bg-[#2A303C]'
+                  className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-[1.5px] transition-colors duration-200 ease-in-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+                    hapticsEnabled
+                      ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)]'
+                      : 'border-[var(--pg-border)] bg-[var(--pg-surface-alt)]'
                   }`}
                 >
                   <span
-                    className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
-                      hapticsEnabled ? 'translate-x-5' : 'translate-x-0'
+                    className={`pointer-events-none inline-block h-5 w-5 mt-0.5 transform rounded-full bg-[var(--pg-surface-white)] shadow-sm transition duration-200 ease-in-out ${
+                      hapticsEnabled ? 'translate-x-5.5' : 'translate-x-0.5'
                     }`}
                   />
                 </button>
@@ -360,8 +417,8 @@ export function FilterModal({
           </div>
 
           {/* Bulk Selection Actions */}
-          <div className="pt-3 border-t border-[#E5E7EB] dark:border-white/[0.08]">
-            <span className="block text-xs font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#9CA3AF] mb-2">
+          <div className="pt-3 border-t-[1.5px] border-[var(--pg-border-subtle)]">
+            <span className="block text-xs font-extrabold uppercase tracking-wider text-[var(--pg-muted)] mb-2">
               Quick Selection ({selectedCount} selected)
             </span>
             <div className="flex flex-wrap gap-2">
@@ -369,7 +426,7 @@ export function FilterModal({
                 type="button"
                 onClick={onSelectTop10}
                 disabled={totalCount === 0}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#111827] px-3 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#1F2937] disabled:opacity-40 dark:bg-white dark:text-[#050505]"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] px-3.5 py-2.5 text-xs font-extrabold text-[var(--pg-sage-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-sage-hover)] active:scale-[0.98] disabled:opacity-40 cursor-pointer"
               >
                 <CheckSquare className="h-3.5 w-3.5" />
                 <span>Select Top 10</span>
@@ -378,7 +435,7 @@ export function FilterModal({
                 <button
                   type="button"
                   onClick={onSelectAll}
-                  className="flex-1 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-2.5 text-xs font-semibold text-[#374151] hover:bg-[#F3F4F6] dark:border-white/[0.08] dark:bg-[#171717] dark:text-[#D1D5DB]"
+                  className="flex-1 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 py-2.5 text-xs font-extrabold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] cursor-pointer"
                 >
                   Select All ({totalCount})
                 </button>
@@ -387,7 +444,7 @@ export function FilterModal({
                 <button
                   type="button"
                   onClick={onClearSelection}
-                  className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-500/20"
+                  className="rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] px-3.5 py-2.5 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5 inline mr-1" />
                   <span>Clear</span>
@@ -401,7 +458,7 @@ export function FilterModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-full rounded-xl bg-[#D91B42] py-3 text-xs font-bold text-white shadow-[0_6px_20px_rgba(255,49,90,0.35)] transition-colors hover:bg-[#e0244a]"
+            className="w-full rounded-full border-[1.5px] border-[var(--pg-primary)] bg-[var(--pg-primary)] py-3 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-md transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] cursor-pointer"
           >
             Apply Filters &amp; View Wallpapers
           </button>
