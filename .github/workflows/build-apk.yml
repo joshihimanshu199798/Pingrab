@@ -1,0 +1,104 @@
+name: Build Android APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    name: Build PinGrab-2.0.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Install Capacitor Android tooling (if missing)
+        run: |
+          if [ ! -d "node_modules/@capacitor/core" ] || [ ! -d "node_modules/@capacitor/cli" ] || [ ! -d "node_modules/@capacitor/android" ] || [ ! -d "node_modules/@capacitor/assets" ]; then
+            npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/assets@3
+          fi
+
+      - name: Initialize Capacitor and generate Android project
+        run: |
+          if [ ! -f "capacitor.config.json" ] && [ ! -f "capacitor.config.ts" ]; then
+            npx cap init "PinGrab" "com.himanshu.pingrab" --web-dir dist
+          fi
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Generate Android launcher icons and splash assets
+        run: |
+          SOURCE_ICON=""
+          if [ -f "public/pwa-512x512.png" ]; then
+            SOURCE_ICON="public/pwa-512x512.png"
+          elif [ -f "public/apple-touch-icon.png" ]; then
+            SOURCE_ICON="public/apple-touch-icon.png"
+          elif [ -f "public/pwa-192x192.png" ]; then
+            SOURCE_ICON="public/pwa-192x192.png"
+          fi
+
+          if [ -n "$SOURCE_ICON" ]; then
+            mkdir -p assets
+            cp "$SOURCE_ICON" assets/icon-only.png
+            if [ -f "public/pwa-maskable-512x512.png" ]; then
+              cp public/pwa-maskable-512x512.png assets/icon-foreground.png
+            else
+              cp "$SOURCE_ICON" assets/icon-foreground.png
+            fi
+            cp "$SOURCE_ICON" assets/splash.png
+            cp "$SOURCE_ICON" assets/splash-dark.png
+            npx capacitor-assets generate --android \
+              --iconBackgroundColor '#050505' \
+              --iconBackgroundColorDark '#050505' \
+              --splashBackgroundColor '#050505' \
+              --splashBackgroundColorDark '#050505' || true
+          fi
+
+      - name: Sync Capacitor Android assets
+        run: npx cap sync android
+
+      - name: Build Android debug APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Copy APK artifact
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk PinGrab-2.0.apk
+
+      - name: Upload PinGrab-2.0.apk Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PinGrab-2.0-APK
+          path: PinGrab-2.0.apk
+          retention-days: 30

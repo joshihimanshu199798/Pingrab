@@ -8,4 +8,6 @@ coverage/
 !.env.example
 android/
 release-apk/
+*.apk
+
 
