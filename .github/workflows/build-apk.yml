@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apk:
@@ -259,3 +261,14 @@ jobs:
           name: PinGrab-2.0-APK
           path: PinGrab-2.0.apk
           retention-days: 30
+
+      - name: Publish PinGrab-2.0.apk to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v2.0-latest' }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('PinGrab {0}', github.ref_name) || 'PinGrab 2.0 (Latest Android APK)' }}
+          body: |
+            Automated Android APK build for **PinGrab 2.0**.
+            Download `PinGrab-2.0.apk` below to install on Android.
+          files: PinGrab-2.0.apk
+          make_latest: 'true'
