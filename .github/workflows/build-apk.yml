@@ -54,37 +54,194 @@ jobs:
           if [ ! -d "android" ]; then
             npx cap add android
           fi
-          npx cap sync android
 
       - name: Generate Android launcher icons and splash assets
         run: |
-          SOURCE_ICON=""
-          if [ -f "public/pwa-512x512.png" ]; then
-            SOURCE_ICON="public/pwa-512x512.png"
-          elif [ -f "public/apple-touch-icon.png" ]; then
-            SOURCE_ICON="public/apple-touch-icon.png"
-          elif [ -f "public/pwa-192x192.png" ]; then
-            SOURCE_ICON="public/pwa-192x192.png"
-          fi
+          set -e
+          mkdir -p resources
 
-          if [ -n "$SOURCE_ICON" ]; then
-            mkdir -p assets
-            cp "$SOURCE_ICON" assets/icon-only.png
-            if [ -f "public/pwa-maskable-512x512.png" ]; then
-              cp public/pwa-maskable-512x512.png assets/icon-foreground.png
-            else
-              cp "$SOURCE_ICON" assets/icon-foreground.png
+          node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const zlib = require('zlib');
+
+          const candidates = [
+            'public/pwa-512x512.png',
+            'public/apple-touch-icon.png',
+            'public/pwa-192x192.png',
+          ];
+          const sourceIcon = candidates.find((p) => fs.existsSync(p)) || null;
+          const foregroundIcon = fs.existsSync('public/pwa-maskable-512x512.png')
+            ? 'public/pwa-maskable-512x512.png'
+            : sourceIcon;
+
+          function crc32(buf) {
+            let c = 0xffffffff;
+            for (let i = 0; i < buf.length; i++) {
+              c ^= buf[i];
+              for (let k = 0; k < 8; k++) {
+                c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+              }
+            }
+            return (c ^ 0xffffffff) >>> 0;
+          }
+
+          function makeChunk(type, data) {
+            const len = Buffer.alloc(4);
+            len.writeUInt32BE(data.length, 0);
+            const typeBuf = Buffer.from(type, 'ascii');
+            const crcBuf = Buffer.alloc(4);
+            crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+            return Buffer.concat([len, typeBuf, data, crcBuf]);
+          }
+
+          function writeSolidPng(filePath, width, height, r, g, b, a = 255) {
+            const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+            const ihdr = Buffer.alloc(13);
+            ihdr.writeUInt32BE(width, 0);
+            ihdr.writeUInt32BE(height, 4);
+            ihdr[8] = 8; // bit depth
+            ihdr[9] = 6; // RGBA
+            ihdr[10] = 0;
+            ihdr[11] = 0;
+            ihdr[12] = 0;
+
+            const rowLen = 1 + width * 4;
+            const raw = Buffer.alloc(rowLen * height);
+            for (let y = 0; y < height; y++) {
+              const rowStart = y * rowLen;
+              raw[rowStart] = 0; // filter None
+              for (let x = 0; x < width; x++) {
+                const idx = rowStart + 1 + x * 4;
+                raw[idx] = r;
+                raw[idx + 1] = g;
+                raw[idx + 2] = b;
+                raw[idx + 3] = a;
+              }
+            }
+
+            const idat = zlib.deflateSync(raw, { level: 6 });
+            const png = Buffer.concat([
+              sig,
+              makeChunk('IHDR', ihdr),
+              makeChunk('IDAT', idat),
+              makeChunk('IEND', Buffer.alloc(0)),
+            ]);
+            fs.writeFileSync(filePath, png);
+          }
+
+          async function prepareAssets() {
+            let sharp = null;
+            try {
+              sharp = require('sharp');
+            } catch {
+              try {
+                sharp = require(require.resolve('sharp', { paths: [process.cwd(), path.join(process.cwd(), 'node_modules/@capacitor/assets/node_modules')] }));
+              } catch {
+                sharp = null;
+              }
+            }
+
+            if (sharp && sourceIcon) {
+              const bgObsidian = { r: 20, g: 20, b: 20, alpha: 1 };
+              const bgSplash = { r: 5, g: 5, b: 5, alpha: 1 };
+
+              await sharp(sourceIcon)
+                .resize(1024, 1024, { fit: 'cover' })
+                .png()
+                .toFile('resources/icon-only.png');
+
+              await sharp(foregroundIcon)
+                .resize(1024, 1024, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+                .png()
+                .toFile('resources/icon-foreground.png');
+
+              await sharp({
+                create: { width: 1024, height: 1024, channels: 4, background: bgObsidian },
+              })
+                .png()
+                .toFile('resources/icon-background.png');
+
+              const centeredIcon = await sharp(sourceIcon)
+                .resize(512, 512, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+                .png()
+                .toBuffer();
+
+              await sharp({
+                create: { width: 2732, height: 2732, channels: 4, background: bgSplash },
+              })
+                .composite([{ input: centeredIcon, gravity: 'center' }])
+                .png()
+                .toFile('resources/splash.png');
+
+              fs.copyFileSync('resources/splash.png', 'resources/splash-dark.png');
+              console.log('Prepared 1024x1024 icon & 2732x2732 splash assets via sharp.');
+            } else {
+              // Zero-dependency fallback: valid 1024x1024 brand-colored PNGs
+              writeSolidPng('resources/icon-background.png', 1024, 1024, 20, 20, 20, 255);
+              if (sourceIcon) {
+                fs.copyFileSync(sourceIcon, 'resources/icon-only.png');
+                fs.copyFileSync(foregroundIcon, 'resources/icon-foreground.png');
+                fs.copyFileSync(sourceIcon, 'resources/splash.png');
+                fs.copyFileSync(sourceIcon, 'resources/splash-dark.png');
+              } else {
+                writeSolidPng('resources/icon-only.png', 1024, 1024, 200, 109, 81, 255);
+                writeSolidPng('resources/icon-foreground.png', 1024, 1024, 200, 109, 81, 255);
+                writeSolidPng('resources/splash.png', 2732, 2732, 5, 5, 5, 255);
+                writeSolidPng('resources/splash-dark.png', 2732, 2732, 5, 5, 5, 255);
+              }
+              console.log('Prepared icon & splash assets via built-in PNG fallback.');
+            }
+          }
+
+          prepareAssets().catch((err) => {
+            console.error('Asset preparation warning:', err);
+            process.exit(1);
+          });
+          EOF
+
+          npx @capacitor/assets generate --android \
+            --assetPath resources \
+            --iconBackgroundColor '#141414' \
+            --iconBackgroundColorDark '#141414' \
+            --splashBackgroundColor '#050505' \
+            --splashBackgroundColorDark '#050505' || true
+
+          # Verify Android adaptive icon resources so AAPT never fails on missing mipmap/ic_launcher_background
+          RES_DIR="android/app/src/main/res"
+          HAS_BG_MIPMAP=$(find "$RES_DIR" -maxdepth 2 -path "$RES_DIR/mipmap-*/ic_launcher_background.*" 2>/dev/null | head -n 1 || true)
+          if [ -z "$HAS_BG_MIPMAP" ]; then
+            echo "No mipmap/ic_launcher_background.* found — ensuring @color/ic_launcher_background fallback."
+            mkdir -p "$RES_DIR/values"
+            if ! grep -rq 'name="ic_launcher_background"' "$RES_DIR/values" 2>/dev/null; then
+              cat > "$RES_DIR/values/ic_launcher_background.xml" << 'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#141414</color>
+          </resources>
+          XML
             fi
-            cp "$SOURCE_ICON" assets/splash.png
-            cp "$SOURCE_ICON" assets/splash-dark.png
-            npx capacitor-assets generate --android \
-              --iconBackgroundColor '#050505' \
-              --iconBackgroundColorDark '#050505' \
-              --splashBackgroundColor '#050505' \
-              --splashBackgroundColorDark '#050505' || true
+            for XML_FILE in "$RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" "$RES_DIR/mipmap-anydpi-v26/ic_launcher_round.xml"; do
+              if [ -f "$XML_FILE" ]; then
+                sed -i 's|@mipmap/ic_launcher_background|@color/ic_launcher_background|g' "$XML_FILE"
+              fi
+            done
           fi
 
-      - name: Sync Capacitor Android assets
+          # Also guarantee @color/ic_launcher_background exists whenever referenced by adaptive icon XMLs
+          if grep -rq '@color/ic_launcher_background' "$RES_DIR/mipmap-anydpi-v26" 2>/dev/null; then
+            if ! grep -rq 'name="ic_launcher_background"' "$RES_DIR/values" 2>/dev/null; then
+              mkdir -p "$RES_DIR/values"
+              cat > "$RES_DIR/values/ic_launcher_background.xml" << 'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#141414</color>
+          </resources>
+          XML
+            fi
+          fi
+
+      - name: Sync Capacitor Android project
         run: npx cap sync android
 
       - name: Build Android debug APK
