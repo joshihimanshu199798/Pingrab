@@ -1,6 +1,9 @@
-export function triggerHaptic(duration = 35) {
+export function triggerHaptic(duration = 10) {
   try {
-    if (typeof window !== 'undefined' && 'navigator' in window && navigator.vibrate) {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function'
+    ) {
       navigator.vibrate(duration);
     }
   } catch {

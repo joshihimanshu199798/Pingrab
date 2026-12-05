@@ -57,6 +57,158 @@ jobs:
             npx cap add android
           fi
 
+      - name: Configure native PinGrabWallpaper plugin and SET_WALLPAPER permission
+        run: |
+          set -e
+          node << 'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          // 1. Ensure android.permission.SET_WALLPAPER is declared in AndroidManifest.xml
+          const manifestPath = path.join('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+          if (!fs.existsSync(manifestPath)) {
+            throw new Error(`AndroidManifest.xml not found at ${manifestPath}`);
+          }
+          let manifest = fs.readFileSync(manifestPath, 'utf8');
+          const wallpaperPerm = '<uses-permission android:name="android.permission.SET_WALLPAPER" />';
+          if (!manifest.includes('android.permission.SET_WALLPAPER')) {
+            manifest = manifest.replace(
+              /<application\b/,
+              `    ${wallpaperPerm}\n\n    <application`
+            );
+            fs.writeFileSync(manifestPath, manifest, 'utf8');
+            console.log('Added android.permission.SET_WALLPAPER to AndroidManifest.xml');
+          } else {
+            console.log('SET_WALLPAPER permission already present in AndroidManifest.xml');
+          }
+
+          // 2. Write WallpaperPlugin.java into com.himanshu.pingrab package
+          const javaPkgDir = path.join('android', 'app', 'src', 'main', 'java', 'com', 'himanshu', 'pingrab');
+          fs.mkdirSync(javaPkgDir, { recursive: true });
+          const pluginDestPath = path.join(javaPkgDir, 'WallpaperPlugin.java');
+          const repoPluginPath = path.join('android-native', 'WallpaperPlugin.java');
+
+          const embeddedPluginSource = `package com.himanshu.pingrab;
+
+          import android.app.WallpaperManager;
+          import android.content.Context;
+          import android.graphics.Bitmap;
+          import android.graphics.BitmapFactory;
+          import android.os.Build;
+          import android.util.Base64;
+
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.IOException;
+
+          @CapacitorPlugin(name = "PinGrabWallpaper")
+          public class WallpaperPlugin extends Plugin {
+
+              @PluginMethod
+              public void setWallpaper(final PluginCall call) {
+                  final String rawBase64 = call.getString("base64");
+                  final String target = call.getString("target", "both");
+
+                  if (rawBase64 == null || rawBase64.trim().isEmpty()) {
+                      call.reject("Missing base64 image payload");
+                      return;
+                  }
+
+                  final Context context = getContext();
+                  if (context == null) {
+                      call.reject("Android context unavailable");
+                      return;
+                  }
+
+                  new Thread(() -> {
+                      Bitmap bitmap = null;
+                      try {
+                          String cleanBase64 = rawBase64.trim();
+                          int commaIdx = cleanBase64.indexOf(',');
+                          if (commaIdx != -1) {
+                              cleanBase64 = cleanBase64.substring(commaIdx + 1);
+                          }
+
+                          byte[] decodedBytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+                          bitmap = BitmapFactory.decodeByteArray(decodedBytes, 0, decodedBytes.length);
+
+                          if (bitmap == null) {
+                              call.reject("Failed to decode wallpaper bitmap");
+                              return;
+                          }
+
+                          WallpaperManager wallpaperManager = WallpaperManager.getInstance(context);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                              int flags;
+                              if ("home".equalsIgnoreCase(target)) {
+                                  flags = WallpaperManager.FLAG_SYSTEM;
+                              } else if ("lock".equalsIgnoreCase(target)) {
+                                  flags = WallpaperManager.FLAG_LOCK;
+                              } else {
+                                  flags = WallpaperManager.FLAG_SYSTEM | WallpaperManager.FLAG_LOCK;
+                              }
+                              wallpaperManager.setBitmap(bitmap, null, true, flags);
+                          } else {
+                              wallpaperManager.setBitmap(bitmap);
+                          }
+
+                          JSObject result = new JSObject();
+                          result.put("success", true);
+                          call.resolve(result);
+                      } catch (IOException | IllegalArgumentException | SecurityException e) {
+                          call.reject("Failed to apply wallpaper: " + e.getMessage(), e);
+                      } finally {
+                          if (bitmap != null && !bitmap.isRecycled()) {
+                              bitmap.recycle();
+                          }
+                      }
+                  }).start();
+              }
+          }
+          `.replace(/^          /gm, '');
+
+          if (fs.existsSync(repoPluginPath)) {
+            fs.copyFileSync(repoPluginPath, pluginDestPath);
+            console.log(`Copied ${repoPluginPath} -> ${pluginDestPath}`);
+          } else {
+            fs.writeFileSync(pluginDestPath, embeddedPluginSource, 'utf8');
+            console.log(`Wrote embedded WallpaperPlugin.java -> ${pluginDestPath}`);
+          }
+
+          // 3. Register WallpaperPlugin.class inside MainActivity.java before super.onCreate()
+          const mainActivityPath = path.join(javaPkgDir, 'MainActivity.java');
+          const mainActivitySource = `package com.himanshu.pingrab;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(WallpaperPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          `.replace(/^          /gm, '');
+
+          if (!fs.existsSync(mainActivityPath)) {
+            fs.writeFileSync(mainActivityPath, mainActivitySource, 'utf8');
+            console.log(`Created MainActivity.java registering WallpaperPlugin at ${mainActivityPath}`);
+          } else {
+            const currentActivity = fs.readFileSync(mainActivityPath, 'utf8');
+            if (!currentActivity.includes('registerPlugin(WallpaperPlugin.class)')) {
+              fs.writeFileSync(mainActivityPath, mainActivitySource, 'utf8');
+              console.log(`Updated MainActivity.java to register WallpaperPlugin.class`);
+            } else {
+              console.log('MainActivity.java already registers WallpaperPlugin.class');
+            }
+          }
+          EOF
+
       - name: Generate Android launcher icons and splash assets
         run: |
           set -e

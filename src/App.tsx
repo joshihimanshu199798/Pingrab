@@ -1,5 +1,5 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, LayoutGroup, motion } from 'motion/react';
+import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowUpDown,
   CheckCircle2,
@@ -84,6 +84,7 @@ import {
 } from './services/downloadService';
 import { useBackHandler } from './services/backNavigationService';
 import { triggerHaptic } from './services/hapticService';
+import { getM3Transition, M3_DURATION, M3_EASE } from './services/motionConfig';
 import {
   deleteStudioLibraryEdit,
   getStudioLibraryEdits,
@@ -320,11 +321,13 @@ export default function App() {
   const [activeSearchQuery, setActiveSearchQuery] = useState<string>(DEFAULT_QUERY);
   const [hasMore, setHasMore] = useState(false);
 
+  const prefersReducedMotion = useReducedMotion();
   const [sessionSeed, setSessionSeed] = useState<number>(() => createSessionSeed());
   const [sessionSeenIds, setSessionSeenIds] = useState<Set<string>>(() => getSeenWallpaperIds());
   const [redditListingIndex, setRedditListingIndex] = useState<number>(0);
   const [isRefreshingFeed, setIsRefreshingFeed] = useState(false);
   const [feedRefreshKey, setFeedRefreshKey] = useState(0);
+  const [refreshSpinCount, setRefreshSpinCount] = useState(0);
 
   // Mobile Pull-to-Refresh (Discover tab)
   const [ptrPullDistance, setPtrPullDistance] = useState(0);
@@ -623,7 +626,7 @@ export default function App() {
 
   const handleSelectTab = useCallback(
     (tab: AppTab) => {
-      if (hapticsEnabled) triggerHaptic(20);
+      if (hapticsEnabled) triggerHaptic(10);
 
       if (activeTab === 'explore' && tab !== 'explore') {
         try {
@@ -834,8 +837,11 @@ export default function App() {
   );
 
   const handleRefreshDiscoverFeed = useCallback(async () => {
-    if (hapticsEnabled) triggerHaptic(20);
+    if (hapticsEnabled) triggerHaptic(10);
     setIsRefreshingFeed(true);
+    setRefreshSpinCount((c) => c + 1);
+    // Mark the current top visible batch as seen so refresh always pushes them down in favor of fresh art
+    rawPins.slice(0, 18).forEach((p) => markWallpaperSeen(p.id));
     const nextSeed = createSessionSeed();
     const latestSeen = getSeenWallpaperIds();
     const nextListingIdx = (redditListingIndex + 1) % REDDIT_LISTING_ROTATION.length;
@@ -867,6 +873,7 @@ export default function App() {
     hapticsEnabled,
     isOnline,
     mode,
+    rawPins,
     redditListingIndex,
     runSearch,
   ]);
@@ -2171,9 +2178,17 @@ export default function App() {
           activeTab === 'studio' ? 'pt-0 pb-0' : 'pt-3 sm:pt-4 pb-36'
         }`}
       >
+        <AnimatePresence mode="wait" initial={false}>
         {activeTab === 'studio' ? (
           /* TAB 3: WALLPAPER STUDIO IMAGE EDITOR */
-          <div className="w-full">
+          <motion.div
+            key="tab-studio"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
+            className="w-full"
+          >
             <WallpaperStudioEditor
               activePin={
                 studioActivePin ||
@@ -2203,13 +2218,21 @@ export default function App() {
               onUpdateDailyRotation={handleUpdateDailyRotation}
               onRotateDailyNow={handleRotateDailyNow}
               onOpenInLockscreenStudio={handlePreviewPinInStudio}
+              onApplyWallpaper={handleApplyWallpaper}
               userSettings={userSettings}
               isDark={isDark}
               onToggleTheme={handleToggleTheme}
             />
-          </div>
+          </motion.div>
         ) : activeTab === 'favorites' ? (
           /* TAB 5: SMART LIBRARY & COLLECTIONS */
+          <motion.div
+            key="tab-favorites"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
+          >
           <SmartLibraryView
             favoritePins={favorites}
             collections={collections}
@@ -2271,8 +2294,16 @@ export default function App() {
             onClearDownloadHistory={() => setDownloadHistory(clearDownloadHistory())}
             onNavigateExplore={() => handleSelectTab('explore')}
           />
+          </motion.div>
         ) : activeTab === 'categories' ? (
           /* TAB 2: WALLPAPERS (24 Curated Collections + User Custom Collections) */
+          <motion.div
+            key="tab-categories"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
+          >
           <CollectionsView
             openedPack={openedPack}
             onOpenPack={(pack) => {
@@ -2344,9 +2375,16 @@ export default function App() {
             }}
             onReopenStudioEdit={handleReopenStudioEdit}
           />
+          </motion.div>
         ) : (
           /* TAB 1: DISCOVER */
-          <>
+          <motion.div
+            key="tab-explore"
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
+          >
             {/* Material 3 Pull-to-Refresh Progress Indicator */}
             {(ptrPullDistance > 4 || isPtrRefreshing) && (
               <div
@@ -2470,7 +2508,7 @@ export default function App() {
                       type="button"
                       onClick={() => handleToggleTag(null)}
                       title="Clear hashtag filter"
-                      className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--pg-sage-ink)] shadow-pg-sm transition-all duration-200 active:scale-[0.98] shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-full border-[1.5px] border-[var(--pg-sage)] bg-[var(--pg-sage)] px-2.5 py-0.5 text-[11px] font-bold text-[var(--pg-sage-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] shrink-0 cursor-pointer"
                     >
                       <span>#{activeTag}</span>
                       <X className="h-3 w-3" aria-hidden="true" />
@@ -2485,29 +2523,40 @@ export default function App() {
                     disabled={isLoading || isRefreshingFeed}
                     title="Refresh & shuffle Discover feed"
                     aria-label="Refresh Discover feed"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:border-[var(--pg-primary)] hover:bg-[var(--pg-surface-white)] active:scale-95 disabled:opacity-45 shrink-0 cursor-pointer"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] text-[var(--pg-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:border-[var(--pg-primary)] hover:bg-[var(--pg-surface-white)] active:scale-[0.97] disabled:opacity-45 shrink-0 cursor-pointer"
                   >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 transition-transform duration-500 ${
-                        isRefreshingFeed || isPtrRefreshing
-                          ? 'animate-spin text-[var(--pg-primary)]'
-                          : ''
-                      }`}
-                      aria-hidden="true"
-                    />
+                    <motion.span
+                      animate={{
+                        rotate: prefersReducedMotion ? 0 : refreshSpinCount * 360,
+                      }}
+                      transition={{
+                        duration: prefersReducedMotion ? 0 : 0.36,
+                        ease: M3_EASE,
+                      }}
+                      className="flex items-center justify-center"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          isRefreshingFeed || isPtrRefreshing
+                            ? `text-[var(--pg-primary)] ${prefersReducedMotion ? '' : 'pg-spin-360'}`
+                            : ''
+                        }`}
+                        aria-hidden="true"
+                      />
+                    </motion.span>
                   </button>
 
                   <button
                     type="button"
                     aria-pressed={isSelectMode}
                     onClick={() => {
-                      if (hapticsEnabled) triggerHaptic(20);
+                      if (hapticsEnabled) triggerHaptic(10);
                       setIsSelectMode((prev) => {
                         if (prev) setSelectedIds(new Set());
                         return !prev;
                       });
                     }}
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border-[1.5px] px-3 text-xs font-bold shadow-pg-sm transition-all duration-200 active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border-[1.5px] px-3 text-xs font-bold shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] whitespace-nowrap shrink-0 cursor-pointer ${
                       isSelectMode
                         ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)]'
                         : 'border-[var(--pg-border)] bg-[var(--pg-surface)] text-[var(--pg-ink)] hover:bg-[var(--pg-surface-white)]'
@@ -2526,12 +2575,13 @@ export default function App() {
                       aria-label="Sort wallpapers"
                       value={sortBy}
                       onChange={(e) => {
-                        if (hapticsEnabled) triggerHaptic(15);
+                        if (hapticsEnabled) triggerHaptic(10);
                         const nextSort = e.target.value as SortOption;
                         setSortBy(nextSort);
                         if (nextSort === 'fresh' && !isShowingFavorites) {
                           const freshSeed = createSessionSeed();
                           setSessionSeed(freshSeed);
+                          setFeedRefreshKey((k) => k + 1);
                           setRawPins((prev) =>
                             deprioritizeSeenPins(
                               fisherYatesShuffle(prev, freshSeed),
@@ -2644,12 +2694,12 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  {/* Uniform Aspect Grid (2x Standard / 3x Compact / 4x Ultra) with Smooth Shuffle Transition */}
+                  {/* Uniform Aspect Grid (2x Standard / 3x Compact / 4x Ultra) with Crisp M3 Shuffle/Filter Stagger */}
                   <motion.div
-                    key={feedRefreshKey}
-                    initial={feedRefreshKey > 0 ? { opacity: 0.45, y: 8 } : false}
+                    key={`${feedRefreshKey}-${activeQuery}-${activeTag || ''}-${colorPaletteFilter || ''}-${aspectFilter}-${resolutionFilter}-${sortBy}`}
+                    initial={prefersReducedMotion ? false : { opacity: 0.72, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+                    transition={getM3Transition(prefersReducedMotion)}
                     className={`${galleryGridClasses} ${hasMore ? 'pb-3' : 'pb-20'}`}
                   >
                     <AnimatePresence>
@@ -2728,7 +2778,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => void loadMorePins()}
-                            className="inline-flex items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] px-5 py-2.5 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary)] hover:text-[var(--pg-primary-ink)] hover:border-transparent active:scale-[0.98] cursor-pointer"
+                            className="inline-flex items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] px-5 py-2.5 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-primary)] hover:text-[var(--pg-primary-ink)] hover:border-transparent active:scale-[0.97] cursor-pointer"
                           >
                             <span>Load More Wallpapers</span>
                           </button>
@@ -2740,8 +2790,9 @@ export default function App() {
               )}
             </div>
             </div>
-          </>
+          </motion.div>
         )}
+        </AnimatePresence>
       </main>
 
       {/* Floating Material 3 Batch Action Bar: Download ZIP, Add to Collection, Compare (2) */}

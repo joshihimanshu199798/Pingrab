@@ -42,6 +42,7 @@ import {
   Search,
   Settings,
   Sliders,
+  Smartphone,
   Sun,
   Wifi,
   X,
@@ -64,6 +65,7 @@ import {
   resolveDualPairForPin,
 } from '../services/dualPairService';
 import { triggerHaptic } from '../services/hapticService';
+import { getM3Transition, M3_DURATION, M3_EASE } from '../services/motionConfig';
 import {
   decodeWallpaperImage,
   getDecodedAssetSync,
@@ -77,17 +79,22 @@ import {
   toggleFavoriteDualPair,
 } from '../services/localPersistenceService';
 import {
+  bakeRemixedBlob,
   computeBakedDimensions,
   FILM_GRAIN_OVERLAY_DATA_URL,
   getAspectPresetRatio,
   QuickAspectPreset,
 } from '../services/remixBakeService';
 import {
+  ApplyWallpaperResult,
   enterBrowserFullscreen,
   exitBrowserFullscreen,
   isBrowserFullscreenActive,
+  toCorsCleanProxyUrl,
+  WallpaperTarget,
 } from '../services/wallpaperApplyService';
 import { AmoledAnalysisResult, PinItem } from '../types/pin';
+import { SetWallpaperSheet } from './SetWallpaperSheet';
 import { OversizedClock } from './OversizedClock';
 
 export type FullscreenOverlayMode = 'clean' | 'lockscreen' | 'homescreen';
@@ -119,6 +126,7 @@ interface FullscreenWallpaperPreviewProps {
   onNext?: () => void;
   onToggleFavorite?: (pin: PinItem) => void;
   onOpenStudio?: (pin: PinItem) => void;
+  onApplyWallpaper?: (pin: PinItem, target: WallpaperTarget, result: ApplyWallpaperResult) => void;
 }
 
 function hasVisiblePinCardInViewport(pinId: string): boolean {
@@ -498,6 +506,7 @@ export function FullscreenWallpaperPreview({
   onNext,
   onToggleFavorite,
   onOpenStudio,
+  onApplyWallpaper,
 }: FullscreenWallpaperPreviewProps) {
   const prefersReducedMotion = useReducedMotion();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -548,6 +557,7 @@ export function FullscreenWallpaperPreview({
   );
   const [homeAmoledMetrics, setHomeAmoledMetrics] = useState<AmoledAnalysisResult | null>(null);
   const [showHud, setShowHud] = useState<boolean>(true);
+  const [isSetWallpaperOpen, setIsSetWallpaperOpen] = useState<boolean>(false);
   const [dimPercent, setDimPercent] = useState<number>(initialDimPercent);
   const [vignettePercent, setVignettePercent] = useState<number>(0);
   const [blurPx, setBlurPx] = useState<number>(0);
@@ -603,6 +613,7 @@ export function FullscreenWallpaperPreview({
 
   // Reset per-wallpaper states & restore persisted OLED crush + favorite dual-pair flags
   useEffect(() => {
+    setIsSetWallpaperOpen(false);
     setDownloadState('idle');
     setPairDownloadState('idle');
     setDualWallRole('lock');
@@ -921,8 +932,8 @@ export function FullscreenWallpaperPreview({
     heartBurstTimerRef.current = window.setTimeout(() => {
       setHeartBurst(null);
       heartBurstTimerRef.current = null;
-    }, 680);
-  }, []);
+    }, prefersReducedMotion ? 320 : 480);
+  }, [prefersReducedMotion]);
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!swipeStartRef.current) {
@@ -937,21 +948,21 @@ export function FullscreenWallpaperPreview({
 
     // Swipe down to dismiss preview
     if (dy > 85 && dy > Math.abs(dx) * 1.25 && elapsed < 1200) {
-      triggerHaptic(14);
+      triggerHaptic(10);
       onClose();
       return;
     }
 
     // Swipe up to open directly in Wallpaper Studio
     if (dy < -75 && Math.abs(dy) > Math.abs(dx) * 1.2 && elapsed < 1200 && pin && onOpenStudio) {
-      triggerHaptic(22);
+      triggerHaptic(10);
       onOpenStudio(pin);
       return;
     }
 
     // Horizontal swipe left/right to navigate next/prev wallpaper
     if (Math.abs(dx) > 42 && Math.abs(dx) > Math.abs(dy) * 1.15 && elapsed < 1200 && totalPins > 1) {
-      triggerHaptic(12);
+      triggerHaptic(10);
       navigateAdjacent(dx < 0 ? 1 : -1);
       return;
     }
@@ -972,6 +983,7 @@ export function FullscreenWallpaperPreview({
         }
         lastTapRef.current = null;
         const willBeLiked = !isFavorite;
+        triggerHaptic(10);
         onToggleFavorite(pin);
         triggerHeartBurst(willBeLiked, e.clientX, e.clientY);
         showPreviewToast(willBeLiked ? 'Added to Favorites' : 'Removed from Favorites', 'success');
@@ -1158,6 +1170,61 @@ export function FullscreenWallpaperPreview({
     aspectPreset,
     oledCrushEnabled,
     showPreviewToast,
+  ]);
+
+  const handleRenderActivePreviewBlob = useCallback(async (): Promise<Blob | null> => {
+    if (!pin || isVideo) return null;
+    const viewingHome = Boolean(activeDualPair && dualWallRole === 'home');
+    const needsCustomBake = hasQuickRemixActive || oledCrushEnabled || viewingHome;
+    if (!needsCustomBake) return null;
+
+    const rawUrl =
+      viewingHome && activeDualPair
+        ? activeDualPair.homeWallpaper.imageUrl || activeDualPair.homeWallpaper.fallbackUrl || pin.imageUrl
+        : pin.imageUrl || pin.fallbackUrl;
+    const candidates = [
+      toCorsCleanProxyUrl(rawUrl),
+      rawUrl,
+      pin.fallbackUrl && pin.fallbackUrl !== rawUrl ? toCorsCleanProxyUrl(pin.fallbackUrl) : '',
+    ].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx);
+
+    let sourceBlob: Blob | null = null;
+    for (const candidate of candidates) {
+      try {
+        const res = await fetch(candidate, { credentials: 'same-origin' });
+        if (!res.ok) continue;
+        const b = await res.blob();
+        if (b && b.size > 0) {
+          sourceBlob = b;
+          break;
+        }
+      } catch {
+        // try next URL
+      }
+    }
+    if (!sourceBlob) return null;
+
+    const baked = await bakeRemixedBlob(sourceBlob, {
+      blurPx,
+      dimPercent,
+      vignettePercent,
+      grainPercent,
+      aspectPreset,
+      oledCrush: oledCrushEnabled,
+    });
+    return baked.blob;
+  }, [
+    pin,
+    isVideo,
+    activeDualPair,
+    dualWallRole,
+    hasQuickRemixActive,
+    oledCrushEnabled,
+    blurPx,
+    dimPercent,
+    vignettePercent,
+    grainPercent,
+    aspectPreset,
   ]);
 
   const isViewingHomeCompanion = Boolean(activeDualPair && dualWallRole === 'home');
@@ -1437,8 +1504,14 @@ export function FullscreenWallpaperPreview({
             )}
 
             {/* PREVIEW OVERLAY LAYER (Clean shows raw wallpaper; Lock / Home show their respective overlays) */}
+            <AnimatePresence mode="wait" initial={false}>
             {overlayMode !== 'clean' && (
-              <div
+              <motion.div
+                key={`preview-overlay-${overlayMode}`}
+                initial={prefersReducedMotion ? false : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={getM3Transition(prefersReducedMotion)}
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 z-20 h-full w-full select-none"
               >
@@ -1644,8 +1717,9 @@ export function FullscreenWallpaperPreview({
                     </div>
                   </div>
                 )}
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
             </motion.div>
           </motion.div>
 
@@ -1656,10 +1730,10 @@ export function FullscreenWallpaperPreview({
                 {/* TOP BAR: Single Clean Row (Close Left · Compact Metadata Center · Action Pill Right) */}
                 <motion.div
                   data-hud-control="true"
-                  initial={{ opacity: 0, y: -8 }}
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: -8 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  transition={getM3Transition(prefersReducedMotion)}
                   onClick={(e) => e.stopPropagation()}
                   className="pointer-events-none fixed inset-x-0 top-0 z-[108] flex items-center justify-between gap-1.5 sm:gap-2 px-3 pt-3 sm:px-7 sm:pt-4"
                 >
@@ -2223,138 +2297,169 @@ export function FullscreenWallpaperPreview({
                   </>
                 )}
 
-                {/* SINGLE SLEEK BOTTOM MODE BAR (Compact DUAL Pill Left + Clean → Home → Lock, plus inline Themed/Color icon toggle on Home) */}
+                {/* BOTTOM THUMB-ZONE HUD: Mode Bar (Clean / Home / Lock) + Prominent Set as Wallpaper CTA */}
                 <motion.div
                   data-hud-control="true"
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: 12 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  transition={getM3Transition(prefersReducedMotion)}
                   onClick={(e) => e.stopPropagation()}
-                  className="pointer-events-none fixed inset-x-0 bottom-4 sm:bottom-5 z-[108] flex items-center justify-center gap-1.5 sm:gap-2 px-2.5 sm:px-3"
+                  className="pointer-events-none fixed inset-x-0 bottom-4 sm:bottom-5 z-[108] flex flex-col sm:flex-row items-center justify-center gap-2 px-3"
                 >
-                  {activeDualPair && !isVideo && (
-                    <div className="pointer-events-auto inline-flex items-center justify-center rounded-[20px] bg-white/[0.11] p-1.5 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_24px_64px_rgba(0,0,0,0.65)]">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDualWallRole((prev) => (prev === 'lock' ? 'home' : 'lock'));
-                        }}
-                        aria-pressed={isViewingHomeCompanion}
-                        aria-label={
-                          isViewingHomeCompanion
-                            ? 'Dual Pair: Home Pair active. Tap to switch to Lock Pair.'
-                            : 'Dual Pair: Lock Pair active. Tap to switch to Home Pair.'
-                        }
-                        title={
-                          isViewingHomeCompanion
-                            ? `Home Pair (${activeDualPair.pairName}) — Tap for Lock Pair`
-                            : `Lock Pair (${activeDualPair.pairName}) — Tap for Home Pair`
-                        }
-                        className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-[14px] px-2.5 sm:px-3 text-xs font-medium transition-all duration-200 active:scale-[0.97] cursor-pointer whitespace-nowrap ${
-                          isViewingHomeCompanion
-                            ? 'bg-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]'
-                            : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14] hover:text-white'
-                        }`}
-                      >
-                        <Layers
-                          className={`h-3.5 w-3.5 shrink-0 transition-colors ${
-                            isViewingHomeCompanion ? 'text-sky-300' : 'text-white/85'
-                          }`}
-                          aria-hidden="true"
-                        />
-                        <span className="font-semibold tracking-wide text-[11px] sm:text-xs">
-                          DUAL
-                        </span>
-                        <span
-                          className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold leading-none transition-colors ${
-                            isViewingHomeCompanion
-                              ? 'bg-sky-300/25 text-sky-200'
-                              : 'bg-white/[0.14] text-white/80'
-                          }`}
-                        >
-                          {isViewingHomeCompanion ? 'Home' : 'Lock'}
-                          <span className="hidden min-[430px]:inline">&nbsp;Pair</span>
-                        </span>
-                      </button>
-                    </div>
-                  )}
-
-                  <div
-                    role="tablist"
-                    aria-label="Wallpaper preview mode"
-                    className="pointer-events-auto inline-flex items-center justify-center gap-0.5 sm:gap-1 rounded-[20px] bg-white/[0.11] p-1.5 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_24px_64px_rgba(0,0,0,0.65)]"
-                  >
-                    {(
-                      [
-                        { id: 'clean', label: 'Clean', Icon: Eye },
-                        { id: 'homescreen', label: 'Home', Icon: Home },
-                        { id: 'lockscreen', label: 'Lock', Icon: Lock },
-                      ] as const
-                    ).map(({ id, label, Icon }) => {
-                      const active = overlayMode === id;
-                      return (
-                        <button
-                          key={id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOverlayMode(id);
-                          }}
-                          className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-[14px] text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            activeDualPair && !isVideo
-                              ? 'min-w-[56px] min-[430px]:min-w-[66px] sm:min-w-[74px] px-2.5 sm:px-4'
-                              : 'min-w-[74px] px-3.5 sm:px-4'
-                          } ${
-                            active
-                              ? 'bg-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]'
-                              : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
-                          }`}
-                        >
-                          <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>{label}</span>
-                        </button>
-                      );
-                    })}
-
-                    {/* Inline Compact Icon Style Toggle (Themed Icons ↔ Full Color) only on Home preview */}
-                    {overlayMode === 'homescreen' && (
-                      <>
-                        <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-white/15" />
+                  <div className="flex items-center justify-center gap-1.5 sm:gap-2">
+                    {activeDualPair && !isVideo && (
+                      <div className="pointer-events-auto inline-flex items-center justify-center rounded-[20px] bg-white/[0.11] p-1.5 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_24px_64px_rgba(0,0,0,0.65)]">
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setHomeIconStyle((prev) => (prev === 'themed' ? 'color' : 'themed'));
+                            triggerHaptic(10);
+                            setDualWallRole((prev) => (prev === 'lock' ? 'home' : 'lock'));
                           }}
-                          aria-pressed={homeIconStyle === 'themed'}
+                          aria-pressed={isViewingHomeCompanion}
                           aria-label={
-                            homeIconStyle === 'themed'
-                              ? 'Themed Icons active — tap for Full Color icons'
-                              : 'Full Color icons active — tap for Themed Icons'
+                            isViewingHomeCompanion
+                              ? 'Dual Pair: Home Pair active. Tap to switch to Lock Pair.'
+                              : 'Dual Pair: Lock Pair active. Tap to switch to Home Pair.'
                           }
                           title={
-                            homeIconStyle === 'themed'
-                              ? 'Icons: Material You Themed (tap for Full Color)'
-                              : 'Icons: Full Color (tap for Material You Themed)'
+                            isViewingHomeCompanion
+                              ? `Home Pair (${activeDualPair.pairName}) — Tap for Lock Pair`
+                              : `Lock Pair (${activeDualPair.pairName}) — Tap for Home Pair`
                           }
-                          className={`inline-flex h-9 items-center gap-1 rounded-[14px] px-2 sm:px-2.5 text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                            homeIconStyle === 'themed'
-                              ? 'bg-white/[0.14] text-white'
-                              : 'text-white/80 hover:bg-white/[0.10] hover:text-white'
+                          className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-[14px] px-2.5 sm:px-3 text-xs font-medium transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] cursor-pointer whitespace-nowrap ${
+                            isViewingHomeCompanion
+                              ? 'bg-white/[0.22] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]'
+                              : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14] hover:text-white'
                           }`}
                         >
-                          <Palette className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span className="hidden sm:inline">
-                            {homeIconStyle === 'themed' ? 'Themed' : 'Color'}
+                          <Layers
+                            className={`h-3.5 w-3.5 shrink-0 transition-colors ${
+                              isViewingHomeCompanion ? 'text-sky-300' : 'text-white/85'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span className="font-semibold tracking-wide text-[11px] sm:text-xs">
+                            DUAL
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[9.5px] font-semibold leading-none transition-colors ${
+                              isViewingHomeCompanion
+                                ? 'bg-sky-300/25 text-sky-200'
+                                : 'bg-white/[0.14] text-white/80'
+                            }`}
+                          >
+                            {isViewingHomeCompanion ? 'Home' : 'Lock'}
+                            <span className="hidden min-[430px]:inline">&nbsp;Pair</span>
                           </span>
                         </button>
-                      </>
+                      </div>
                     )}
+
+                    <div
+                      role="tablist"
+                      aria-label="Wallpaper preview mode"
+                      className="pointer-events-auto inline-flex items-center justify-center gap-0.5 sm:gap-1 rounded-[20px] bg-white/[0.11] p-1.5 backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_24px_64px_rgba(0,0,0,0.65)]"
+                    >
+                      {(
+                        [
+                          { id: 'clean', label: 'Clean', Icon: Eye },
+                          { id: 'homescreen', label: 'Home', Icon: Home },
+                          { id: 'lockscreen', label: 'Lock', Icon: Lock },
+                        ] as const
+                      ).map(({ id, label, Icon }) => {
+                        const active = overlayMode === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerHaptic(10);
+                              setOverlayMode(id);
+                            }}
+                            className={`relative inline-flex h-9 items-center justify-center gap-1.5 rounded-[14px] text-xs font-medium transition-[color,transform] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] cursor-pointer whitespace-nowrap ${
+                              activeDualPair && !isVideo
+                                ? 'min-w-[56px] min-[430px]:min-w-[66px] sm:min-w-[74px] px-2.5 sm:px-4'
+                                : 'min-w-[74px] px-3.5 sm:px-4'
+                            } ${
+                              active
+                                ? 'text-white'
+                                : 'text-white/70 hover:bg-white/[0.08] hover:text-white'
+                            }`}
+                          >
+                            {active && (
+                              <motion.span
+                                layoutId={prefersReducedMotion ? undefined : 'preview-mode-active-pill'}
+                                transition={getM3Transition(prefersReducedMotion)}
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-0 rounded-[14px] bg-white/[0.22] shadow-[inset_0_1px_0_rgba(255,255,255,0.26)]"
+                              />
+                            )}
+                            <Icon className="relative z-10 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="relative z-10">{label}</span>
+                          </button>
+                        );
+                      })}
+
+                      {/* Inline Compact Icon Style Toggle (Themed Icons ↔ Full Color) only on Home preview */}
+                      {overlayMode === 'homescreen' && (
+                        <>
+                          <span aria-hidden="true" className="mx-0.5 h-5 w-px bg-white/15" />
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerHaptic(10);
+                              setHomeIconStyle((prev) => (prev === 'themed' ? 'color' : 'themed'));
+                            }}
+                            aria-pressed={homeIconStyle === 'themed'}
+                            aria-label={
+                              homeIconStyle === 'themed'
+                                ? 'Themed Icons active — tap for Full Color icons'
+                                : 'Full Color icons active — tap for Themed Icons'
+                            }
+                            title={
+                              homeIconStyle === 'themed'
+                                ? 'Icons: Material You Themed (tap for Full Color)'
+                                : 'Icons: Full Color (tap for Material You Themed)'
+                            }
+                            className={`inline-flex h-9 items-center gap-1 rounded-[14px] px-2 sm:px-2.5 text-[11px] font-medium transition-[color,background-color,transform] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] cursor-pointer whitespace-nowrap ${
+                              homeIconStyle === 'themed'
+                                ? 'bg-white/[0.14] text-white'
+                                : 'text-white/80 hover:bg-white/[0.10] hover:text-white'
+                            }`}
+                          >
+                            <Palette className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="hidden sm:inline">
+                              {homeIconStyle === 'themed' ? 'Themed' : 'Color'}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
                   </div>
+
+                  {/* Prominent Material 3 "Set as Wallpaper" Primary CTA */}
+                  {!isVideo && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        triggerHaptic(10);
+                        setShowDimSlider(false);
+                        setShowDownloadMenu(false);
+                        setIsSetWallpaperOpen(true);
+                      }}
+                      className="pointer-events-auto inline-flex h-11 min-h-[44px] items-center justify-center gap-2 rounded-full bg-[var(--pg-primary)] px-5 text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-[0_14px_36px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-primary-hover)] active:scale-[0.97] whitespace-nowrap cursor-pointer"
+                    >
+                      <Smartphone className="h-4 w-4 shrink-0" aria-hidden="true" />
+                      <span>Set as Wallpaper</span>
+                    </button>
+                  )}
                 </motion.div>
               </>
             )}
@@ -2386,19 +2491,26 @@ export function FullscreenWallpaperPreview({
               <motion.div
                 key={heartBurst.id}
                 aria-hidden="true"
-                initial={{ opacity: 0, scale: 0.4 }}
-                animate={{ opacity: [0, 1, 1, 0], scale: [0.4, 1.22, 0.98, 1.1] }}
+                initial={prefersReducedMotion ? { opacity: 0.9, scale: 1 } : { opacity: 0, scale: 0.5 }}
+                animate={
+                  prefersReducedMotion
+                    ? { opacity: [0.9, 0] }
+                    : { opacity: [0, 1, 1, 0], scale: [0.5, 1.28, 0.96, 1.08] }
+                }
                 exit={{ opacity: 0, scale: 0.9 }}
-                transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
+                transition={{
+                  duration: prefersReducedMotion ? 0.28 : 0.44,
+                  ease: M3_EASE,
+                }}
                 style={{ left: heartBurst.x, top: heartBurst.y }}
                 className="pointer-events-none fixed z-[118] -translate-x-1/2 -translate-y-1/2"
               >
                 <div className="relative flex h-20 w-20 items-center justify-center rounded-full bg-black/48 backdrop-blur-xl shadow-[0_14px_40px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.24)]">
-                  {heartBurst.liked && (
+                  {heartBurst.liked && !prefersReducedMotion && (
                     <motion.span
-                      initial={{ scale: 0.8, opacity: 0.75 }}
-                      animate={{ scale: 1.75, opacity: 0 }}
-                      transition={{ duration: 0.58, ease: 'easeOut' }}
+                      initial={{ scale: 0.78, opacity: 0.8 }}
+                      animate={{ scale: 1.7, opacity: 0 }}
+                      transition={{ duration: 0.4, ease: M3_EASE }}
                       className="absolute inset-0 rounded-full border-2 border-rose-400/75"
                     />
                   )}
@@ -2421,10 +2533,13 @@ export function FullscreenWallpaperPreview({
                 key={previewToast.id}
                 role="status"
                 aria-live="polite"
-                initial={{ opacity: 0, y: -8 }}
+                initial={prefersReducedMotion ? false : { opacity: 0, y: -8 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
+                transition={{
+                  duration: prefersReducedMotion ? 0 : M3_DURATION,
+                  ease: M3_EASE,
+                }}
                 className="pointer-events-none fixed inset-x-0 top-[62px] z-[115] flex justify-center px-4"
               >
                 <div className="inline-flex max-w-[min(92vw,420px)] items-center gap-2 rounded-full bg-zinc-950/82 px-4 py-2 text-xs font-medium text-white backdrop-blur-2xl shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_16px_44px_rgba(0,0,0,0.65)]">
@@ -2443,6 +2558,43 @@ export function FullscreenWallpaperPreview({
               </motion.div>
             )}
           </AnimatePresence>
+          {/* MATERIAL 3 SET AS WALLPAPER BOTTOM SHEET */}
+          <SetWallpaperSheet
+            isOpen={isSetWallpaperOpen}
+            pin={pin}
+            dimPercent={dimPercent}
+            onChangeDimPercent={setDimPercent}
+            onRenderCustomBlob={
+              hasQuickRemixActive || oledCrushEnabled || isViewingHomeCompanion
+                ? handleRenderActivePreviewBlob
+                : undefined
+            }
+            customBadgeLabel={
+              oledCrushEnabled
+                ? 'OLED Crushed'
+                : hasQuickRemixActive
+                  ? 'Quick Remix'
+                  : isViewingHomeCompanion
+                    ? 'Dual Home Wall'
+                    : undefined
+            }
+            onClose={() => setIsSetWallpaperOpen(false)}
+            onApplied={(target, result) => {
+              const targetLabel =
+                target === 'lockscreen'
+                  ? 'Lock Screen'
+                  : target === 'homescreen'
+                    ? 'Home Screen'
+                    : 'Home & Lock Screens';
+              showPreviewToast(
+                result.method === 'native-bridge'
+                  ? `Wallpaper applied to ${targetLabel}`
+                  : `Saved high-res wallpaper for ${targetLabel}`,
+                'success'
+              );
+              onApplyWallpaper?.(pin, target, result);
+            }}
+          />
         </motion.div>
       )}
     </AnimatePresence>

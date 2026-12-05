@@ -18,7 +18,9 @@ import {
 } from '../services/amoledMeterService';
 import { getTrueResolutionTier, isAmoledWallpaper } from '../services/cacheService';
 import { resolveDualPairForPin } from '../services/dualPairService';
+import { triggerHaptic } from '../services/hapticService';
 import { getFastGridThumbnailUrl } from '../services/imagePrefetchService';
+import { getCardStaggerDelay, M3_DURATION, M3_EASE } from '../services/motionConfig';
 
 interface PinCardProps {
   pin: PinItem;
@@ -162,7 +164,8 @@ export const PinCard = React.memo(function PinCard({
   }, []);
 
   const prefersReducedMotion = useReducedMotion();
-  const entranceDelay = prefersReducedMotion ? 0 : Math.min(index % 12, 11) * 0.025;
+  const entranceDelay = getCardStaggerDelay(index, prefersReducedMotion);
+  const [heartPulseKey, setHeartPulseKey] = useState(0);
   const [isClosingMorph, setIsClosingMorph] = useState(false);
   const wasActiveInLightboxRef = useRef(isActiveInLightbox);
 
@@ -296,13 +299,13 @@ export const PinCard = React.memo(function PinCard({
 
   return (
     <motion.article
-      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.92, y: 14 }}
+      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.96, y: 10 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.92, y: -8 }}
+      exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.96, y: -6 }}
       transition={{
-        duration: prefersReducedMotion ? 0 : 0.28,
+        duration: prefersReducedMotion ? 0 : M3_DURATION,
         delay: entranceDelay,
-        ease: [0.16, 1, 0.3, 1],
+        ease: M3_EASE,
       }}
       style={
         isClosingMorph
@@ -337,7 +340,7 @@ export const PinCard = React.memo(function PinCard({
             ? `${isSelected ? 'Deselect' : 'Select'} wallpaper ${pin.title}`
             : `Preview wallpaper ${pin.title}`
         }
-        className={`relative h-full w-full cursor-pointer overflow-hidden rounded-2xl select-none shadow-sm transform-gpu transition-[transform,box-shadow] duration-200 ease-out motion-reduce:transition-none md:hover:scale-[1.03] md:hover:shadow-md active:scale-[0.98] motion-reduce:hover:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
+        className={`relative h-full w-full cursor-pointer overflow-hidden rounded-2xl select-none shadow-sm transform-gpu transition-[transform,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none md:hover:scale-[1.02] md:hover:shadow-md active:scale-[0.97] motion-reduce:hover:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] ${
           isActiveInLightbox
             ? 'pointer-events-none'
             : isSelected
@@ -568,13 +571,14 @@ export const PinCard = React.memo(function PinCard({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
+                    triggerHaptic(10);
                     onOpenInStudio({ ...pin, width: displayWidth, height: displayHeight });
                   }}
                   aria-label={`Edit ${pin.title} in Wallpaper Studio`}
                   title="Edit in Studio"
                   className={`shrink-0 flex ${
                     isDense ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 w-8'
-                  } items-center justify-center rounded-full bg-black/40 text-white/92 backdrop-blur-md transition-all duration-200 hover:bg-black/65 hover:text-white active:scale-90 cursor-pointer`}
+                  } items-center justify-center rounded-full bg-black/40 text-white/92 backdrop-blur-md transition-[transform,background-color,color] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-black/65 hover:text-white active:scale-[0.97] cursor-pointer`}
                 >
                   <Sliders
                     className={isDense ? 'h-3 w-3 sm:h-3.5 sm:w-3.5' : 'h-3.5 w-3.5'}
@@ -587,6 +591,10 @@ export const PinCard = React.memo(function PinCard({
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
+                  triggerHaptic(10);
+                  if (!isFavorite) {
+                    setHeartPulseKey((k) => k + 1);
+                  }
                   onToggleFavorite(pin);
                 }}
                 aria-label={
@@ -597,18 +605,37 @@ export const PinCard = React.memo(function PinCard({
                 aria-pressed={isFavorite}
                 className={`shrink-0 flex ${
                   isUltra ? 'h-6 w-6' : isDense ? 'h-7 w-7 sm:h-8 sm:w-8' : 'h-8 w-8'
-                } items-center justify-center rounded-full backdrop-blur-md transition-all duration-200 active:scale-90 cursor-pointer ${
+                } items-center justify-center rounded-full backdrop-blur-md transition-[transform,background-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] cursor-pointer ${
                   isFavorite
                     ? 'bg-[var(--pg-primary)]/95 text-white shadow-sm'
                     : 'bg-black/40 text-white/95 hover:bg-black/60'
                 }`}
               >
-                <Heart
-                  className={`${
-                    isUltra ? 'h-3 w-3' : isDense ? 'h-3.5 w-3.5 sm:h-4 sm:w-4' : 'h-4 w-4'
-                  } ${isFavorite ? 'fill-current' : ''}`}
-                  aria-hidden="true"
-                />
+                <motion.span
+                  key={heartPulseKey}
+                  initial={
+                    heartPulseKey > 0 && !prefersReducedMotion
+                      ? { scale: 0.72 }
+                      : false
+                  }
+                  animate={
+                    heartPulseKey > 0 && !prefersReducedMotion
+                      ? { scale: [0.72, 1.28, 1] }
+                      : { scale: 1 }
+                  }
+                  transition={{
+                    duration: prefersReducedMotion ? 0 : M3_DURATION,
+                    ease: M3_EASE,
+                  }}
+                  className="flex items-center justify-center"
+                >
+                  <Heart
+                    className={`${
+                      isUltra ? 'h-3 w-3' : isDense ? 'h-3.5 w-3.5 sm:h-4 sm:w-4' : 'h-4 w-4'
+                    } ${isFavorite ? 'fill-current' : ''}`}
+                    aria-hidden="true"
+                  />
+                </motion.span>
               </button>
             </div>
           </div>

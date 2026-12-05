@@ -1,4 +1,11 @@
 import { PinItem } from '../types/pin';
+import {
+  isNativeAndroidWallpaperAvailable,
+  isNativePlatform,
+  NativeWallpaperTarget,
+  PinGrabWallpaper,
+  renderWallpaperToBase64Png,
+} from '../plugins/wallpaper';
 import { slugifyQuery, triggerBlobDownload } from './downloadService';
 
 export function toCorsCleanProxyUrl(url: string): string {
@@ -15,6 +22,12 @@ export function toCorsCleanProxyUrl(url: string): string {
 }
 
 export type WallpaperTarget = 'lockscreen' | 'homescreen' | 'both';
+
+export function toNativeWallpaperTarget(target: WallpaperTarget): NativeWallpaperTarget {
+  if (target === 'homescreen') return 'home';
+  if (target === 'lockscreen') return 'lock';
+  return 'both';
+}
 
 export type WallpaperApplyMethod =
   | 'native-bridge'
@@ -465,7 +478,7 @@ export function getPlatformWallpaperInstructions(
       ? 'Lock Screen'
       : target === 'homescreen'
         ? 'Home Screen'
-        : 'Lock & Home Screens';
+        : 'Home & Lock Screens';
 
   const nav =
     typeof navigator !== 'undefined' ? (navigator as ExperimentalWallpaperNavigator) : null;
@@ -473,25 +486,19 @@ export function getPlatformWallpaperInstructions(
 
   if (spec.isIOS) {
     return {
-      platformName: 'iPhone / iPad (iOS)',
-      summary: `Save the screen-fitted HD image to Photos, then apply it to your ${targetText}.`,
+      platformName: 'iPhone / iPad',
+      summary: `Open the downloaded wallpaper in Photos or the Share Sheet to set your ${targetText}.`,
       supportsDirectWebApi,
       steps: [
         {
           step: 1,
-          title: 'Save as Image',
-          detail:
-            'Tap "Save as Image" (or press & hold the fitted preview below and choose "Add to Photos").',
+          title: 'Open in Photos or Share Sheet',
+          detail: 'Tap the downloaded wallpaper in Safari Downloads (or tap Share Sheet below) and save to Photos.',
         },
         {
           step: 2,
-          title: 'Open Photos App',
-          detail: 'Open your native Photos app and select the newly saved wallpaper.',
-        },
-        {
-          step: 3,
-          title: 'Use as Wallpaper',
-          detail: `Tap the Share icon (bottom-left), choose "Use as Wallpaper", and confirm for ${targetText}.`,
+          title: 'Tap "Use as Wallpaper"',
+          detail: `Tap the Share icon, select "Use as Wallpaper", and confirm for ${targetText}.`,
         },
       ],
     };
@@ -499,25 +506,19 @@ export function getPlatformWallpaperInstructions(
 
   if (spec.isAndroid) {
     return {
-      platformName: 'Android',
-      summary: `Save the screen-fitted HD image and set it via your native Gallery or Google Photos app.`,
+      platformName: 'Android Browser',
+      summary: `Apply your saved high-res wallpaper from Gallery, Photos, or the Share Sheet.`,
       supportsDirectWebApi,
       steps: [
         {
           step: 1,
-          title: 'Save as Image',
-          detail:
-            'Tap "Save as Image" (or long-press the fitted preview below and select "Download image").',
+          title: 'Open from Gallery or Downloads',
+          detail: 'Open the downloaded wallpaper in Google Photos, Gallery, or tap Share Sheet below.',
         },
         {
           step: 2,
-          title: 'Open Native Gallery / Photos',
-          detail: 'Open the downloaded wallpaper from your Gallery, Files, or Google Photos app.',
-        },
-        {
-          step: 3,
-          title: 'Set as Wallpaper',
-          detail: `Tap the ⋮ menu (or "More"), choose "Set as wallpaper" / "Use as", and apply to ${targetText}.`,
+          title: 'Tap "Set as wallpaper"',
+          detail: `Tap the ⋮ menu (or "Use as"), choose "Set as wallpaper", and select ${targetText}.`,
         },
       ],
     };
@@ -527,28 +528,23 @@ export function getPlatformWallpaperInstructions(
     typeof navigator !== 'undefined' && /Mac|Darwin/i.test(navigator.platform || navigator.userAgent);
 
   return {
-    platformName: isMac ? 'macOS Desktop' : 'Desktop Browser',
-    summary: `Web browsers restrict direct OS wallpaper changes. Save the HD image and apply it from your system settings.`,
+    platformName: isMac ? 'macOS' : 'Desktop',
+    summary: `Apply the downloaded high-res wallpaper from your system settings or transfer it to your phone.`,
     supportsDirectWebApi,
     steps: [
       {
         step: 1,
-        title: 'Save as Image',
-        detail: 'Click "Save as Image" to download the fitted wallpaper to your Downloads folder.',
+        title: isMac ? 'Open in Finder' : 'Open Downloads',
+        detail: isMac
+          ? 'Locate the saved high-res wallpaper in Downloads and Control-click it.'
+          : 'Locate the saved high-res wallpaper in Downloads and right-click it.',
       },
       {
         step: 2,
-        title: isMac ? 'Reveal in Finder' : 'Open Downloads',
+        title: isMac ? 'Set Desktop Picture' : 'Set as Wallpaper',
         detail: isMac
-          ? 'Locate the saved file in Finder and right-click (Control-click) it.'
-          : 'Locate the saved file in File Explorer and right-click it.',
-      },
-      {
-        step: 3,
-        title: isMac ? 'Set Desktop Picture' : 'Set as Desktop Background',
-        detail: isMac
-          ? 'Choose "Set Desktop Picture" (or AirDrop it to your iPhone for mobile wallpaper).'
-          : 'Choose "Set as desktop background" (or transfer it to your phone Gallery).',
+          ? 'Choose "Set Desktop Picture" (or AirDrop it to your phone Gallery).'
+          : 'Choose "Set as desktop background" (or send it to your phone Gallery).',
       },
     ],
   };
@@ -557,18 +553,15 @@ export function getPlatformWallpaperInstructions(
 function getTargetLabel(target: WallpaperTarget): string {
   if (target === 'lockscreen') return 'Lock Screen';
   if (target === 'homescreen') return 'Home Screen';
-  return 'Lock & Home Screens';
+  return 'Home & Lock Screens';
 }
 
 /**
  * Sets a wallpaper directly from within PinGrab:
- * 1. Uses a native Android/Capacitor wallpaper bridge or Web Wallpaper API when available.
- * 2. Invokes Web Share Level 2 (`navigator.share({ files })`) synchronously when pre-warmed
- *    to open the OS "Set as Wallpaper / Use as Wallpaper" sheet directly over the app.
- * 3. If user activation expired while downloading the image, signals `needsGestureTap: true`
- *    so a single immediate tap opens the OS sheet synchronously.
- * 4. If the browser/iframe blocks Web Share files entirely, saves the fitted HD image to
- *    device Gallery/Downloads and returns platform-specific Gallery setup guidance.
+ * 1. On native Android (Capacitor APK): renders the active/edited wallpaper onto an offscreen
+ *    HTML5 <canvas> as a full-res base64 PNG and invokes `PinGrabWallpaper.setWallpaper`.
+ * 2. On mobile/desktop web browsers: immediately triggers a high-res download and returns
+ *    status for the concise 2-step visual guide (plus optional native Share Sheet trigger).
  */
 export async function applyWallpaperInApp(options: {
   pin: PinItem;
@@ -592,62 +585,54 @@ export async function applyWallpaperInApp(options: {
   } = options;
 
   const targetLabel = getTargetLabel(target);
+  const nativeTarget = toNativeWallpaperTarget(target);
   const spec = getDeviceScreenSpec();
   const win = typeof window !== 'undefined' ? (window as NativeWallpaperWindow) : null;
   const nav =
     typeof navigator !== 'undefined' ? (navigator as ExperimentalWallpaperNavigator) : null;
 
-  const hasNativeBridge = Boolean(
-    win?.AndroidWallpaper?.setWallpaper ||
-      win?.Capacitor?.Plugins?.Wallpaper?.setWallpaper ||
-      nav?.wallpaper?.setWallpaper
-  );
+  const isCapacitorNative = isNativePlatform() || isNativeAndroidWallpaperAvailable();
 
-  let file = prewarmedFile;
-  let blob = prewarmedBlob || customBlob;
-  let hadAsyncPrepare = false;
-
-  // Fast Path (Zero awaits before navigator.share):
-  // When no native WebView bridge is present and the screen-fitted File is already ready in memory,
-  // invoke Web Share Level 2 synchronously in the same tap turn with ONLY `{ files: [file] }`
-  // (omitting title/text is essential on Android so "Set as Wallpaper", "Photos", & "Gallery" appear).
-  if (
-    !hasNativeBridge &&
-    file &&
-    blob &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function'
-  ) {
+  // Priority 1: Native Capacitor Android WallpaperManager Plugin (full-res offscreen PNG -> base64)
+  if (isCapacitorNative) {
     try {
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        saveActiveWallpaper(pin, target, dimPercent, 'os-share-sheet');
+      const rendered = await renderWallpaperToBase64Png(
+        customBlob || prewarmedBlob || pin.imageUrl || pin.fallbackUrl,
+        {
+          fallbackUrl: pin.fallbackUrl,
+          targetWidth: outputWidth || spec.width,
+          targetHeight: outputHeight || spec.height,
+          dimPercent: customBlob ? 0 : dimPercent,
+        }
+      );
+
+      const pluginRes = await PinGrabWallpaper.setWallpaper({
+        base64: rendered.base64,
+        target: nativeTarget,
+      });
+
+      if (pluginRes.success) {
+        const slug = slugifyQuery(pin.title || 'wallpaper');
+        const filename = `pingrab-${rendered.width}x${rendered.height}-${slug}.png`;
+        const file = new File([rendered.blob], filename, { type: 'image/png' });
+        saveActiveWallpaper(pin, target, dimPercent, 'native-bridge');
         return {
           ok: true,
-          method: 'os-share-sheet',
-          message: `Sent to your device Wallpaper sheet for ${targetLabel}!`,
+          method: 'native-bridge',
+          message: `Wallpaper applied to ${targetLabel}.`,
           file,
-          blob,
+          blob: rendered.blob,
         };
       }
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        return {
-          ok: false,
-          cancelled: true,
-          method: 'in-app-active',
-          message: 'Wallpaper sheet dismissed',
-          file,
-          blob,
-        };
-      }
-      // If blocked by iframe Permissions Policy or unsupported browser, fall through cleanly to save + preview
+    } catch {
+      // Fall through to legacy bridge / browser download fallback
     }
   }
 
+  let file = prewarmedFile;
+  let blob = prewarmedBlob || customBlob;
+
   if (!file || !blob) {
-    hadAsyncPrepare = true;
     const prepared = await prepareScreenFittedWallpaperFile(pin, {
       dimPercent,
       customBlob,
@@ -658,8 +643,8 @@ export async function applyWallpaperInApp(options: {
     blob = prepared.blob;
   }
 
-  // Priority 1: Direct Native Android WebView / Capacitor Wrapper Bridge (true 1-tap silent OS apply)
-  if (hasNativeBridge) {
+  // Legacy WebView / Experimental Web Wallpaper API bridge if present
+  if (win?.AndroidWallpaper?.setWallpaper || nav?.wallpaper?.setWallpaper) {
     try {
       if (win?.AndroidWallpaper?.setWallpaper) {
         const dataUrl = await blobToBase64DataUrl(blob);
@@ -669,24 +654,11 @@ export async function applyWallpaperInApp(options: {
           return {
             ok: true,
             method: 'native-bridge',
-            message: `Applied directly to your ${targetLabel}!`,
+            message: `Wallpaper applied to ${targetLabel}.`,
             file,
             blob,
           };
         }
-      }
-      if (win?.Capacitor?.Plugins?.Wallpaper?.setWallpaper) {
-        const dataUrl = await blobToBase64DataUrl(blob);
-        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-        await win.Capacitor.Plugins.Wallpaper.setWallpaper({ base64, target });
-        saveActiveWallpaper(pin, target, dimPercent, 'native-bridge');
-        return {
-          ok: true,
-          method: 'native-bridge',
-          message: `Applied directly to your ${targetLabel}!`,
-          file,
-          blob,
-        };
       }
       if (nav?.wallpaper?.setWallpaper) {
         await nav.wallpaper.setWallpaper({ blob, target });
@@ -694,69 +666,17 @@ export async function applyWallpaperInApp(options: {
         return {
           ok: true,
           method: 'native-bridge',
-          message: `Applied directly via Web Wallpaper API to your ${targetLabel}!`,
+          message: `Wallpaper applied to ${targetLabel}.`,
           file,
           blob,
         };
       }
     } catch {
-      // Fall through to Web Share OS Sheet
+      // Fall through cleanly to browser download + 2-step guide
     }
   }
 
-  // Priority 2: Mobile OS Native Share / Set-as-Wallpaper Sheet (pure image file only — no text/title!)
-  if (
-    hadAsyncPrepare &&
-    typeof navigator !== 'undefined' &&
-    typeof navigator.share === 'function' &&
-    typeof navigator.canShare === 'function'
-  ) {
-    try {
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        saveActiveWallpaper(pin, target, dimPercent, 'os-share-sheet');
-        return {
-          ok: true,
-          method: 'os-share-sheet',
-          message: `Sent to your device Wallpaper sheet for ${targetLabel}!`,
-          file,
-          blob,
-        };
-      }
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        return {
-          ok: false,
-          cancelled: true,
-          method: 'in-app-active',
-          message: 'Wallpaper sheet dismissed',
-          file,
-          blob,
-        };
-      }
-      // If share failed with NotAllowedError because async download consumed transient user activation
-      // (and we are not inside a sandboxed iframe that blocks Web Share), ask for one instant tap now
-      // that the fitted File is cached in memory.
-      if (
-        err instanceof Error &&
-        err.name === 'NotAllowedError' &&
-        hadAsyncPrepare &&
-        !spec.isEmbeddedFrame
-      ) {
-        return {
-          ok: false,
-          needsGestureTap: true,
-          method: 'os-share-sheet',
-          message: `Wallpaper fitted to ${spec.width}×${spec.height}. Tap "Open Wallpaper Sheet" below to apply on your ${targetLabel}.`,
-          file,
-          blob,
-        };
-      }
-      // Otherwise Web Share is unsupported/blocked in this browser/iframe -> fall through cleanly
-    }
-  }
-
-  // Priority 3: Save screen-fitted wallpaper directly to device Gallery/Downloads so user can apply it
+  // Browser Fallback (Mobile & Desktop): Immediately trigger high-res download + show 2-step visual guide
   let savedToDevice = false;
   try {
     triggerBlobDownload(blob, file.name);
@@ -765,44 +685,15 @@ export async function applyWallpaperInApp(options: {
     savedToDevice = false;
   }
 
-  let copiedToClipboard = false;
-  if (!savedToDevice) {
-    try {
-      if (
-        typeof navigator !== 'undefined' &&
-        navigator.clipboard &&
-        typeof navigator.clipboard.write === 'function' &&
-        typeof ClipboardItem !== 'undefined' &&
-        blob.type === 'image/png'
-      ) {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        copiedToClipboard = true;
-      }
-    } catch {
-      copiedToClipboard = false;
-    }
-  }
-
-  const finalMethod: WallpaperApplyMethod = savedToDevice
-    ? 'saved-to-device'
-    : copiedToClipboard
-      ? 'clipboard'
-      : 'in-app-active';
-
+  const finalMethod: WallpaperApplyMethod = savedToDevice ? 'saved-to-device' : 'in-app-active';
   saveActiveWallpaper(pin, target, dimPercent, finalMethod);
 
   return {
     ok: true,
     method: finalMethod,
     message: savedToDevice
-      ? spec.isEmbeddedFrame && spec.isMobile
-        ? `Saved screen-fitted wallpaper for ${targetLabel}. You can also press & hold the fitted preview below to set it immediately.`
-        : spec.isMobile
-          ? `Saved screen-fitted wallpaper to your device for ${targetLabel}. Open it from Downloads/Gallery → Set as Wallpaper, or press & hold below.`
-          : `Saved screen-fitted wallpaper (${file.name}) & marked active for ${targetLabel}.`
-      : copiedToClipboard
-        ? `Set active for ${targetLabel} & copied HD image to clipboard.`
-        : `Set as your active ${targetLabel} wallpaper in PinGrab.`,
+      ? `Saved ${file.name}. Follow the 2 steps below to apply to your ${targetLabel}.`
+      : `Prepared for ${targetLabel}. Tap Save Again below to download.`,
     file,
     blob,
   };

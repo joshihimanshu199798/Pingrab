@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   AlertCircle,
   Archive,
@@ -40,6 +40,7 @@ import { useBackHandler } from '../services/backNavigationService';
 import { getFeedFilterConfig } from '../services/cacheService';
 import { downloadBatchZip } from '../services/downloadService';
 import { triggerHaptic } from '../services/hapticService';
+import { getCardStaggerDelay, getM3Transition, M3_DURATION, M3_EASE } from '../services/motionConfig';
 import {
   dedupePackPins,
   filterCuratedPackPins,
@@ -156,6 +157,7 @@ export function CollectionsView({
   onAddPinsToCollection,
   onReopenStudioEdit,
 }: CollectionsViewProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [openedSmartCollectionId, setOpenedSmartCollectionId] = useState<string | null>(null);
   const [deviceFilter, setDeviceFilter] = useState<PackDeviceFilter>('all');
   const [canScrollFilterRight, setCanScrollFilterRight] = useState(false);
@@ -556,35 +558,35 @@ export function CollectionsView({
   }, [openedPack, packPins, verifiedAmoledById]);
 
   const handleSelectCuratedPack = (pack: WallpaperCategoryPack) => {
-    if (hapticsEnabled) triggerHaptic(20);
+    if (hapticsEnabled) triggerHaptic(10);
     setOpenedSmartCollectionId(null);
     onOpenCustomCollection(null);
     onOpenPack(pack);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
   };
 
   const handleSelectCustomCollection = (col: SmartCollection) => {
-    if (hapticsEnabled) triggerHaptic(20);
+    if (hapticsEnabled) triggerHaptic(10);
     setOpenedSmartCollectionId(null);
     onOpenPack(null);
     onOpenCustomCollection(col.id);
     setIsRenaming(false);
     setIsAddPickerOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
   };
 
   const handleSelectSmartCollection = (smartCol: AutoSmartCollection) => {
-    if (hapticsEnabled) triggerHaptic(20);
+    if (hapticsEnabled) triggerHaptic(10);
     onOpenPack(null);
     onOpenCustomCollection(null);
     setOpenedSmartCollectionId(smartCol.id);
     setIsRenaming(false);
     setIsAddPickerOpen(false);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion ? 'auto' : 'smooth' });
   };
 
   const handleBackToOverview = () => {
-    if (hapticsEnabled) triggerHaptic(15);
+    if (hapticsEnabled) triggerHaptic(10);
     setOpenedSmartCollectionId(null);
     onOpenPack(null);
     onOpenCustomCollection(null);
@@ -755,7 +757,7 @@ export function CollectionsView({
 
   const handleShuffleRandom = () => {
     if (displayedPackPins.length === 0) return;
-    if (hapticsEnabled) triggerHaptic(25);
+    if (hapticsEnabled) triggerHaptic(10);
     const candidates =
       displayedPackPins.length > 1
         ? displayedPackPins.filter((p) => p.id !== lastShuffledIdRef.current)
@@ -849,10 +851,10 @@ export function CollectionsView({
           /* COLLECTIONS OVERVIEW GRID (Curated + User Custom Collections) */
           <motion.section
             key="collections-overview"
-            initial={{ opacity: 0, y: 8 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2 }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
             aria-label="Wallpaper Category Packs"
           >
             <div className="mb-6 flex flex-col gap-4">
@@ -874,10 +876,10 @@ export function CollectionsView({
 
                 {/* Overview Collection Actions */}
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <button
+                    <button
                     type="button"
                     onClick={() => openBulkImportModal()}
-                    className="inline-flex h-10 items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-4 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] cursor-pointer"
+                    className="inline-flex h-10 items-center gap-2 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-4 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-surface-alt)] active:scale-[0.97] cursor-pointer"
                   >
                     <Link2 className="h-4 w-4 text-[var(--pg-primary)]" aria-hidden="true" />
                     <span>Import URLs</span>
@@ -886,10 +888,10 @@ export function CollectionsView({
                   <button
                     type="button"
                     onClick={() => {
-                      if (hapticsEnabled) triggerHaptic(20);
+                      if (hapticsEnabled) triggerHaptic(10);
                       setIsCreateModalOpen(true);
                     }}
-                    className="inline-flex h-10 items-center gap-2 rounded-full border-[1.5px] border-transparent bg-[var(--pg-primary)] px-4.5 text-xs font-bold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] cursor-pointer"
+                    className="inline-flex h-10 items-center gap-2 rounded-full border-[1.5px] border-transparent bg-[var(--pg-primary)] px-4.5 text-xs font-bold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-primary-hover)] active:scale-[0.97] cursor-pointer"
                   >
                     <FolderPlus className="h-4 w-4" aria-hidden="true" />
                     <span>Create Collection</span>
@@ -919,10 +921,10 @@ export function CollectionsView({
                           role="tab"
                           aria-selected={isActive}
                           onClick={() => {
-                            if (hapticsEnabled) triggerHaptic(15);
+                            if (hapticsEnabled) triggerHaptic(10);
                             setDeviceFilter(opt.id);
                           }}
-                          className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3.5 py-1.5 text-xs font-bold transition-all duration-200 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] active:scale-[0.98] cursor-pointer ${
+                          className={`inline-flex items-center gap-1.5 rounded-full border-[1.5px] px-3.5 py-1.5 text-xs font-bold transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-sage)] active:scale-[0.97] cursor-pointer ${
                             isActive
                               ? 'border-[var(--pg-sage)] bg-[var(--pg-sage)] text-[var(--pg-sage-ink)] shadow-pg-sm'
                               : 'border-transparent text-[var(--pg-muted)] hover:border-[var(--pg-border-subtle)] hover:bg-[var(--pg-surface-white)] hover:text-[var(--pg-ink)]'
@@ -979,7 +981,7 @@ export function CollectionsView({
                 </div>
 
                 <div className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-3.5 lg:grid-cols-4">
-                  {autoSmartCollections.map((smartCol) => {
+                  {autoSmartCollections.map((smartCol, index) => {
                     const coverSrc =
                       smartCol.pins[0]?.fallbackUrl || smartCol.pins[0]?.imageUrl || null;
                     const KindIcon =
@@ -991,11 +993,18 @@ export function CollectionsView({
                             ? Sliders
                             : Palette;
                     return (
-                      <button
+                      <motion.button
                         key={smartCol.id}
                         type="button"
+                        initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97, y: 8 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0 : M3_DURATION,
+                          delay: getCardStaggerDelay(index, prefersReducedMotion),
+                          ease: M3_EASE,
+                        }}
                         onClick={() => handleSelectSmartCollection(smartCol)}
-                        className="group relative flex h-[154px] sm:h-[172px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] p-3 sm:p-3.5 text-left text-white shadow-pg-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
+                        className="group relative flex h-[154px] sm:h-[172px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[22px] border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface)] p-3 sm:p-3.5 text-left text-white shadow-pg-md transition-[transform,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
                         style={
                           coverSrc
                             ? undefined
@@ -1054,7 +1063,7 @@ export function CollectionsView({
                                 : 'Save matching wallpapers to Library to auto-fill'}
                           </p>
                         </div>
-                      </button>
+                      </motion.button>
                     );
                   })}
                 </div>
@@ -1099,13 +1108,23 @@ export function CollectionsView({
                     </button>
                   </div>
                 ) : (
-                  <div className="grid w-full grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-                    {filteredCustomCollections.map(({ col, pins, coverUrl }) => (
-                      <button
+                  <div
+                    key={`custom-grid-${deviceFilter}`}
+                    className="grid w-full grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
+                  >
+                    {filteredCustomCollections.map(({ col, pins, coverUrl }, index) => (
+                      <motion.button
                         key={col.id}
                         type="button"
+                        initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97, y: 8 }}
+                        animate={{ opacity: 1, scale: 1, y: 0 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0 : M3_DURATION,
+                          delay: getCardStaggerDelay(index, prefersReducedMotion),
+                          ease: M3_EASE,
+                        }}
                         onClick={() => handleSelectCustomCollection(col)}
-                        className="group relative flex h-[176px] sm:h-[200px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[#2C332D] p-3 sm:p-4 text-left text-white shadow-pg-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
+                        className="group relative flex h-[176px] sm:h-[200px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[#2C332D] p-3 sm:p-4 text-left text-white shadow-pg-md transition-[transform,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
                       >
                         <img
                           src={coverUrl}
@@ -1141,7 +1160,7 @@ export function CollectionsView({
                             {col.description || 'Tap to view wallpapers, add picks, or export .ZIP'}
                           </p>
                         </div>
-                      </button>
+                      </motion.button>
                     ))}
 
                     {/* Quick "+ Create Collection" Tile */}
@@ -1182,13 +1201,23 @@ export function CollectionsView({
                   </div>
                 )}
 
-                <div className="grid w-full grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-                  {filteredCuratedPacks.map((pack) => (
-                    <button
+                <div
+                  key={`curated-grid-${deviceFilter}`}
+                  className="grid w-full grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4"
+                >
+                  {filteredCuratedPacks.map((pack, index) => (
+                    <motion.button
                       key={pack.id}
                       type="button"
+                      initial={prefersReducedMotion ? false : { opacity: 0, scale: 0.97, y: 8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      transition={{
+                        duration: prefersReducedMotion ? 0 : M3_DURATION,
+                        delay: getCardStaggerDelay(index, prefersReducedMotion),
+                        ease: M3_EASE,
+                      }}
                       onClick={() => handleSelectCuratedPack(pack)}
-                      className="group relative flex h-[176px] sm:h-[200px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[#2C332D] p-3 sm:p-4 text-left text-white shadow-pg-md transition-all duration-200 hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
+                      className="group relative flex h-[176px] sm:h-[200px] w-full min-w-0 flex-col justify-between overflow-hidden rounded-[24px] border-[1.5px] border-[var(--pg-border)] bg-[#2C332D] p-3 sm:p-4 text-left text-white shadow-pg-md transition-[transform,box-shadow] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none hover:-translate-y-0.5 hover:shadow-pg-lg active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pg-primary)] cursor-pointer"
                     >
                       {pack.isNew && (
                         <div
@@ -1241,7 +1270,7 @@ export function CollectionsView({
                           {pack.subtitle}
                         </p>
                       </div>
-                    </button>
+                    </motion.button>
                   ))}
                 </div>
               </div>
@@ -1251,10 +1280,10 @@ export function CollectionsView({
           /* INTERACTIVE PACK DETAIL VIEW (Works identically for Smart Collections, Curated Packs & Custom Collections) */
           <motion.section
             key={`pack-detail-${openedPack?.id || openedCustomCollection?.id || openedSmartCollection?.id}`}
-            initial={{ opacity: 0, y: 12 }}
+            initial={prefersReducedMotion ? false : { opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
-            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+            transition={getM3Transition(prefersReducedMotion)}
             aria-label={`${activeDetailTitle} Pack Detail`}
           >
             {/* Top Back Navigation */}
@@ -1262,7 +1291,7 @@ export function CollectionsView({
               <button
                 type="button"
                 onClick={handleBackToOverview}
-                className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 py-1.5 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 py-1.5 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-surface-alt)] active:scale-[0.97] cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5 text-[var(--pg-primary)]" aria-hidden="true" />
                 <span>All Packs</span>
@@ -1450,7 +1479,7 @@ export function CollectionsView({
                       type="button"
                       onClick={handleShuffleRandom}
                       disabled={isLoadingPack || displayedPackPins.length === 0}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 sm:px-4 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full border-[1.5px] border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-3.5 sm:px-4 text-xs font-bold text-[var(--pg-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-surface-alt)] active:scale-[0.97] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                     >
                       <Shuffle className="h-3.5 w-3.5 shrink-0 text-[var(--pg-amber)]" aria-hidden="true" />
                       <span>Shuffle Random</span>
@@ -1461,7 +1490,7 @@ export function CollectionsView({
                       type="button"
                       onClick={() => void handleDownloadPackZip()}
                       disabled={isLoadingPack || displayedPackPins.length === 0 || isBundlingZip}
-                      className="inline-flex h-10 items-center justify-center gap-1.5 sm:gap-2 rounded-full border-[1.5px] border-transparent bg-[var(--pg-primary)] px-3.5 sm:px-4.5 text-xs font-bold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-200 hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                      className="inline-flex h-10 items-center justify-center gap-1.5 sm:gap-2 rounded-full border-[1.5px] border-transparent bg-[var(--pg-primary)] px-3.5 sm:px-4.5 text-xs font-bold text-[var(--pg-primary-ink)] shadow-pg-sm transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-primary-hover)] active:scale-[0.97] disabled:opacity-60 whitespace-nowrap cursor-pointer"
                     >
                       {isBundlingZip ? (
                         <>

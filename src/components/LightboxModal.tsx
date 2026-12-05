@@ -343,6 +343,7 @@ export function LightboxModal({
   onToggleSelect,
   onToggleFavorite,
   onDownload,
+  onApplyWallpaper,
   onOpenInStudio,
   onDimensionsLoaded,
   collections = [],
@@ -2304,6 +2305,9 @@ export function LightboxModal({
             setUseSharedCardMorph(true);
             setOpenedDirectlyFullscreen(false);
           }
+        }}
+        onApplyWallpaper={(targetPin) => {
+          onApplyWallpaper?.(targetPin);
         }}
       />
     </>

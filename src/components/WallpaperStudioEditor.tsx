@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   BookmarkCheck,
   BookmarkPlus,
@@ -46,6 +46,7 @@ import { recordDownloadHistory } from '../services/cacheService';
 import { buildConfiguredFilename, triggerBlobDownload } from '../services/downloadService';
 import { triggerHaptic } from '../services/hapticService';
 import { getFastGridThumbnailUrl } from '../services/imagePrefetchService';
+import { getM3Transition } from '../services/motionConfig';
 import {
   deleteSavedStudioEdit,
   getOledCrushEnabledForPin,
@@ -67,6 +68,7 @@ import {
   UserSettings,
 } from '../types/pin';
 import { Material3Slider } from './Material3Slider';
+import { SetWallpaperSheet } from './SetWallpaperSheet';
 import { StudioPickerTab, StudioWallpaperPickerSheet } from './StudioWallpaperPickerSheet';
 
 export type StudioAspectFormat =
@@ -459,6 +461,7 @@ interface WallpaperStudioEditorProps {
   onUpdateDailyRotation?: (patch: Partial<DailyWallpaperConfig>) => void;
   onRotateDailyNow?: () => PinItem | null;
   onOpenInLockscreenStudio?: (pin: PinItem) => void;
+  onApplyWallpaper?: (pin: PinItem) => void;
   userSettings?: UserSettings;
   isDark?: boolean;
   onToggleTheme?: () => void;
@@ -486,10 +489,12 @@ export function WallpaperStudioEditor({
   hasMoreDiscover = false,
   isLoadingMoreDiscover = false,
   onLoadMoreDiscover,
+  onApplyWallpaper,
   userSettings,
   isDark = false,
   onToggleTheme,
 }: WallpaperStudioEditorProps) {
+  const prefersReducedMotion = useReducedMotion();
   const [detectedDevice, setDetectedDevice] = useState<{
     width: number;
     height: number;
@@ -1345,6 +1350,82 @@ export function WallpaperStudioEditor({
         URL.revokeObjectURL(tempObjectUrl);
       }
       setIsExporting(false);
+    }
+  };
+
+  const [isSetWallpaperOpen, setIsSetWallpaperOpen] = useState<boolean>(false);
+  const [isPreparingWallpaper, setIsPreparingWallpaper] = useState<boolean>(false);
+  const [studioWallpaperBlob, setStudioWallpaperBlob] = useState<Blob | null>(null);
+
+  const handleOpenSetWallpaper = async () => {
+    if (!currentPin || isPreparingWallpaper) return;
+    triggerHaptic(24);
+    setIsPreparingWallpaper(true);
+    let tempObjectUrl: string | null = null;
+    try {
+      const target = exportTargetDims;
+      const toPngBlob = async (canvas: HTMLCanvasElement): Promise<Blob | null> => {
+        const direct = await new Promise<Blob | null>((resolve) => {
+          try {
+            canvas.toBlob((b) => resolve(b), 'image/png');
+          } catch {
+            resolve(null);
+          }
+        });
+        if (direct) return direct;
+        try {
+          const res = await fetch(canvas.toDataURL('image/png'));
+          return await res.blob();
+        } catch {
+          return null;
+        }
+      };
+
+      let blob: Blob | null = null;
+      if (loadedImage) {
+        const canvas = document.createElement('canvas');
+        renderToCanvas(canvas, loadedImage, target.width, target.height, {
+          forceAmoledOptimization: exportIncludeAmoledOpt,
+        });
+        blob = await toPngBlob(canvas);
+      }
+
+      if (!blob) {
+        const rawSrc = currentPin.imageUrl || currentPin.fallbackUrl;
+        if (rawSrc) {
+          const fetchUrl =
+            rawSrc.startsWith('data:') || rawSrc.startsWith('blob:')
+              ? rawSrc
+              : `/api/download?url=${encodeURIComponent(rawSrc)}&inline=1`;
+          const response = await fetch(fetchUrl);
+          if (response.ok) {
+            const imgBlob = await response.blob();
+            tempObjectUrl = URL.createObjectURL(imgBlob);
+            const cleanImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+              const el = new Image();
+              el.onload = () => resolve(el);
+              el.onerror = () => reject(new Error('Image decode failed'));
+              el.src = tempObjectUrl!;
+            });
+            const cleanCanvas = document.createElement('canvas');
+            renderToCanvas(cleanCanvas, cleanImg, target.width, target.height, {
+              forceAmoledOptimization: exportIncludeAmoledOpt,
+            });
+            blob = await toPngBlob(cleanCanvas);
+          }
+        }
+      }
+
+      setStudioWallpaperBlob(blob);
+      setIsSetWallpaperOpen(true);
+    } catch {
+      setStudioWallpaperBlob(null);
+      setIsSetWallpaperOpen(true);
+    } finally {
+      if (tempObjectUrl) {
+        URL.revokeObjectURL(tempObjectUrl);
+      }
+      setIsPreparingWallpaper(false);
     }
   };
 
@@ -2214,10 +2295,10 @@ export function WallpaperStudioEditor({
                   role="tab"
                   aria-selected={active}
                   onClick={() => {
-                    triggerHaptic(12);
+                    triggerHaptic(10);
                     setActiveDeckTab(id);
                   }}
-                  className={`relative flex h-10 items-center justify-center px-1 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`relative flex h-10 items-center justify-center px-1 text-xs font-semibold transition-[color,transform] duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] active:scale-[0.97] whitespace-nowrap cursor-pointer ${
                     active
                       ? 'text-[var(--pg-primary)]'
                       : 'text-[var(--pg-muted)] hover:text-[var(--pg-ink)]'
@@ -2226,8 +2307,8 @@ export function WallpaperStudioEditor({
                   <span className="truncate">{label}</span>
                   {active && (
                     <motion.span
-                      layoutId="studio-sheet-tab-underline"
-                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      layoutId={prefersReducedMotion ? undefined : 'studio-sheet-tab-underline'}
+                      transition={getM3Transition(prefersReducedMotion)}
                       className="absolute bottom-0 left-3 right-3 h-[2.5px] rounded-full bg-[var(--pg-primary)]"
                     />
                   )}
@@ -2238,9 +2319,17 @@ export function WallpaperStudioEditor({
 
           {/* Flat Sheet Body (No heavy nested cards or inner boxes) */}
           <div className="px-4 pt-3.5 pb-4 sm:px-5 sm:pt-4">
+            <AnimatePresence mode="wait" initial={false}>
             {/* SUB-TAB 1: PRESETS (Live-Preview 1-Tap Editorial Presets) */}
             {activeDeckTab === 'presets' && (
-              <div className="space-y-3">
+              <motion.div
+                key="studio-tab-presets"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={getM3Transition(prefersReducedMotion)}
+                className="space-y-3"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <span className="text-xs font-semibold text-[var(--pg-ink)]">
@@ -2330,12 +2419,19 @@ export function WallpaperStudioEditor({
                     );
                   })}
                 </div>
-              </div>
+              </motion.div>
             )}
 
             {/* SUB-TAB 2: ADJUST (2-column sleek Material 3 pro sliders + 16px bottom scroll breathing room) */}
             {activeDeckTab === 'adjust' && (
-              <div className="space-y-3 pb-4">
+              <motion.div
+                key="studio-tab-adjust"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={getM3Transition(prefersReducedMotion)}
+                className="space-y-3 pb-4"
+              >
                 <div className="grid grid-cols-2 gap-x-4 sm:gap-x-6 gap-y-2.5">
                   <Material3Slider
                     id="studio-slider-blur"
@@ -2572,12 +2668,19 @@ export function WallpaperStudioEditor({
                 <p className="text-center text-[10.5px] text-[var(--pg-muted)]">
                   Double-tap any slider or value to reset
                 </p>
-              </div>
+              </motion.div>
             )}
 
             {/* SUB-TAB 3: CROP & RATIO */}
             {activeDeckTab === 'crop' && (
-              <div className="space-y-3.5">
+              <motion.div
+                key="studio-tab-crop"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={getM3Transition(prefersReducedMotion)}
+                className="space-y-3.5"
+              >
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--pg-ink)]">
                     <Crop className="h-3.5 w-3.5 text-[var(--pg-muted)]" aria-hidden="true" />
@@ -2728,12 +2831,19 @@ export function WallpaperStudioEditor({
                     )}
                   </div>
                 </div>
-              </div>
+              </motion.div>
             )}
 
             {/* SUB-TAB 4: EXPORT (Full-Resolution Format, Scale, Quality & AMOLED Pass) */}
             {activeDeckTab === 'export' && (
-              <div className="space-y-4">
+              <motion.div
+                key="studio-tab-export"
+                initial={prefersReducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -4 }}
+                transition={getM3Transition(prefersReducedMotion)}
+                className="space-y-4"
+              >
                 {/* 1. Format Selector */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
@@ -2933,8 +3043,9 @@ export function WallpaperStudioEditor({
                     {exportTargetDims.width}×{exportTargetDims.height} · {estimatedExportSizeLabel}
                   </span>
                 </div>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         </div>
       </div>
@@ -2971,12 +3082,15 @@ export function WallpaperStudioEditor({
           </div>
         )}
 
-        <div className="mx-auto grid w-full max-w-[1360px] grid-cols-2 gap-2.5 px-3 py-2 sm:px-6 lg:px-8">
+        <div className="mx-auto grid w-full max-w-[1360px] grid-cols-3 gap-2 px-3 py-2 sm:gap-2.5 sm:px-6 lg:px-8">
           <button
             type="button"
-            onClick={() => void handleSaveToLibrary()}
+            onClick={() => {
+              triggerHaptic(10);
+              void handleSaveToLibrary();
+            }}
             disabled={!loadedImage || isSavingLibrary}
-            className="inline-flex h-10 sm:h-11 items-center justify-center gap-1.5 rounded-full border border-[var(--pg-border)] bg-[var(--pg-surface-alt)]/75 px-3 sm:px-5 text-xs font-semibold text-[var(--pg-ink)] transition-all hover:bg-[var(--pg-surface-alt)] active:scale-[0.98] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            className="inline-flex h-11 min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--pg-border)] bg-[var(--pg-surface-alt)]/75 px-2.5 sm:px-4 text-[11.5px] sm:text-xs font-semibold text-[var(--pg-ink)] transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-surface-alt)] active:scale-[0.97] disabled:opacity-45 whitespace-nowrap cursor-pointer"
           >
             {isSavingLibrary ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
@@ -2985,26 +3099,79 @@ export function WallpaperStudioEditor({
             ) : (
               <BookmarkPlus className="h-3.5 w-3.5 text-[var(--pg-sage)] shrink-0" aria-hidden="true" />
             )}
-            <span className="truncate">{justSavedLibrary ? 'Saved' : 'Save to Library'}</span>
+            <span className="truncate">
+              {justSavedLibrary ? 'Saved' : 'Save'}
+              <span className="hidden sm:inline">{justSavedLibrary ? '' : ' to Library'}</span>
+            </span>
           </button>
 
           <button
             type="button"
-            onClick={() => void handleDownloadEdited()}
+            onClick={() => {
+              triggerHaptic(10);
+              void handleDownloadEdited();
+            }}
             disabled={!currentPin || isExporting}
-            className="inline-flex h-10 sm:h-11 items-center justify-center gap-1.5 rounded-full bg-[var(--pg-primary)] px-3 sm:px-5 text-xs font-semibold text-[var(--pg-primary-ink)] shadow-pg-primary transition-all hover:bg-[var(--pg-primary-hover)] active:scale-[0.98] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            className="inline-flex h-11 min-h-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--pg-border)] bg-[var(--pg-surface-white)] px-2.5 sm:px-4 text-[11.5px] sm:text-xs font-semibold text-[var(--pg-ink)] transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:border-[var(--pg-primary)] active:scale-[0.97] disabled:opacity-45 whitespace-nowrap cursor-pointer"
           >
             {isExporting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
             ) : (
-              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <Download className="h-3.5 w-3.5 shrink-0 text-[var(--pg-primary)]" aria-hidden="true" />
             )}
             <span className="truncate">
-              {isExporting ? 'Exporting…' : 'Download Edit'}
+              {isExporting ? 'Exporting…' : 'Download'}
+              <span className="hidden sm:inline">{isExporting ? '' : ' Edit'}</span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              triggerHaptic(10);
+              void handleOpenSetWallpaper();
+            }}
+            disabled={!currentPin || isPreparingWallpaper}
+            className="inline-flex h-11 min-h-[44px] items-center justify-center gap-1.5 rounded-full bg-[var(--pg-primary)] px-3 sm:px-5 text-[11.5px] sm:text-xs font-extrabold text-[var(--pg-primary-ink)] shadow-pg-primary transition-all duration-[180ms] ease-[cubic-bezier(0.2,0,0,1)] hover:bg-[var(--pg-primary-hover)] active:scale-[0.97] disabled:opacity-45 whitespace-nowrap cursor-pointer"
+          >
+            {isPreparingWallpaper ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+            ) : (
+              <Smartphone className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span className="truncate">
+              {isPreparingWallpaper ? 'Preparing…' : 'Set as Wallpaper'}
             </span>
           </button>
         </div>
       </div>
+
+      {/* MATERIAL 3 SET AS WALLPAPER BOTTOM SHEET (Renders full-res edited Studio PNG) */}
+      <SetWallpaperSheet
+        isOpen={isSetWallpaperOpen}
+        pin={currentPin}
+        customBlob={studioWallpaperBlob}
+        customBadgeLabel="Studio Edit"
+        outputWidth={exportTargetDims.width}
+        outputHeight={exportTargetDims.height}
+        onClose={() => setIsSetWallpaperOpen(false)}
+        onApplied={(target, result) => {
+          const targetLabel =
+            target === 'lockscreen'
+              ? 'Lock Screen'
+              : target === 'homescreen'
+                ? 'Home Screen'
+                : 'Home & Lock Screens';
+          flashStatus(
+            result.method === 'native-bridge'
+              ? `Wallpaper applied to ${targetLabel}`
+              : `Saved Studio PNG for ${targetLabel}`
+          );
+          if (currentPin) {
+            onApplyWallpaper?.(currentPin);
+          }
+        }}
+      />
     </section>
   );
 }

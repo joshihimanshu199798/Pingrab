@@ -732,11 +732,38 @@ function hashString(str: string): number {
   return h >>> 0;
 }
 
+export type ProceduralArtStyle =
+  | 'aurora-mesh'
+  | 'topographic-contour'
+  | 'glass-refraction'
+  | 'mountain-silhouettes'
+  | 'geometric-brutalism'
+  | 'celestial-eclipse';
+
+export const PROCEDURAL_ART_STYLES: ReadonlyArray<{
+  id: ProceduralArtStyle;
+  label: string;
+  tag: string;
+}> = [
+  { id: 'aurora-mesh', label: 'Aurora Mesh', tag: 'aurora' },
+  { id: 'topographic-contour', label: 'Topographic Contours', tag: 'topographic' },
+  { id: 'glass-refraction', label: 'Glass Refraction Prism', tag: 'prism' },
+  { id: 'mountain-silhouettes', label: 'Minimalist Alpine', tag: 'mountain' },
+  { id: 'geometric-brutalism', label: 'Geometric Brutalism', tag: 'brutalism' },
+  { id: 'celestial-eclipse', label: 'Celestial Eclipse', tag: 'eclipse' },
+];
+
+function resolveStyleForIndex(styleOrIndex: ProceduralArtStyle | number): ProceduralArtStyle {
+  if (typeof styleOrIndex === 'string') return styleOrIndex;
+  const idx = Math.abs(Math.floor(styleOrIndex)) % PROCEDURAL_ART_STYLES.length;
+  return PROCEDURAL_ART_STYLES[idx].id;
+}
+
 function renderCuratedEditorialWallpaper(
   width: number,
   height: number,
   palette: CuratedCategoryDefinition['palettes'][number],
-  variantIndex: number,
+  variantIndexOrStyle: ProceduralArtStyle | number,
   seed: number
 ): string {
   const canvas = document.createElement('canvas');
@@ -745,211 +772,396 @@ function renderCuratedEditorialWallpaper(
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  const rng = createSeededRng(seed + variantIndex * 7919);
+  const style = resolveStyleForIndex(variantIndexOrStyle);
+  const styleIdx = PROCEDURAL_ART_STYLES.findIndex((s) => s.id === style);
+  const rng = createSeededRng((seed ^ Math.imul(styleIdx + 1, 0x9e3779b9)) >>> 0);
 
-  // Base deep vertical atmospheric gradient (keeps upper third clean for lockscreen clock legibility)
-  const baseGrad = ctx.createLinearGradient(0, 0, width * (0.2 + rng() * 0.25), height);
+  // Base deep vertical atmospheric gradient (keeps upper third calm for lockscreen clock legibility)
+  const baseGrad = ctx.createLinearGradient(0, 0, width * (0.15 + rng() * 0.3), height);
   baseGrad.addColorStop(0, palette.bg);
-  baseGrad.addColorStop(0.38, palette.mid);
-  baseGrad.addColorStop(0.78, palette.rim);
+  baseGrad.addColorStop(0.36, palette.mid);
+  baseGrad.addColorStop(0.8, palette.rim);
   baseGrad.addColorStop(1, palette.bg);
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, width, height);
 
-  const motif = (variantIndex + Math.floor(rng() * 8)) % 8;
   ctx.save();
 
-  if (motif === 0) {
-    // Sweeping refractive orb + caustic halo
-    const cx = width * (0.32 + rng() * 0.36);
-    const cy = height * (0.54 + rng() * 0.16);
-    const rad1 = ctx.createRadialGradient(cx, cy, width * 0.02, cx, cy, width * 0.8);
-    rad1.addColorStop(0, palette.accent + 'CC');
-    rad1.addColorStop(0.32, palette.glow + '66');
-    rad1.addColorStop(0.7, palette.rim + '22');
-    rad1.addColorStop(1, 'transparent');
-    ctx.fillStyle = rad1;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.strokeStyle = palette.accent + '70';
-    ctx.lineWidth = Math.max(2, width * 0.0035);
-    ctx.beginPath();
-    ctx.arc(cx, cy, width * 0.28, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (motif === 1) {
-    // Silk wave folds across lower two-thirds
-    for (let layer = 0; layer < 5; layer++) {
-      const yBase = height * (0.42 + layer * 0.11);
-      const waveGrad = ctx.createLinearGradient(0, yBase - 180, width, yBase + 260);
-      waveGrad.addColorStop(0, palette.bg + '00');
-      waveGrad.addColorStop(0.45, (layer % 2 === 0 ? palette.glow : palette.accent) + '60');
-      waveGrad.addColorStop(1, palette.bg + 'EE');
-
-      ctx.fillStyle = waveGrad;
-      ctx.beginPath();
-      ctx.moveTo(0, height);
-      ctx.lineTo(0, yBase);
-      ctx.bezierCurveTo(
-        width * (0.28 + rng() * 0.08),
-        yBase - 140 + layer * 28,
-        width * (0.65 + rng() * 0.08),
-        yBase + 130 - layer * 22,
-        width,
-        yBase - 40
-      );
-      ctx.lineTo(width, height);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (motif === 2) {
-    // Architectural light beam & crescent eclipse
-    const beamX = width * (0.42 + rng() * 0.12);
-    const beamGrad = ctx.createLinearGradient(beamX, height * 0.25, beamX + width * 0.06, height);
-    beamGrad.addColorStop(0, 'transparent');
-    beamGrad.addColorStop(0.4, palette.glow + '88');
-    beamGrad.addColorStop(0.75, palette.accent + '55');
-    beamGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = beamGrad;
-    ctx.fillRect(beamX, height * 0.2, width * 0.1, height * 0.8);
-
-    const cx = width * 0.5;
-    const cy = height * 0.54;
-    const halo = ctx.createRadialGradient(cx, cy, width * 0.14, cx, cy, width * 0.58);
-    halo.addColorStop(0, palette.accent + 'BB');
-    halo.addColorStop(0.45, palette.glow + '40');
-    halo.addColorStop(1, 'transparent');
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, width, height);
-
-    ctx.fillStyle = palette.bg;
-    ctx.beginPath();
-    ctx.arc(cx, cy, width * 0.19, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (motif === 3) {
-    // Diagonal prism planes with subtle rim lighting
-    for (let p = 0; p < 4; p++) {
-      const grad = ctx.createLinearGradient(0, height * 0.3, width, height * 0.9);
-      grad.addColorStop(0, (p % 2 === 0 ? palette.glow : palette.accent) + '40');
-      grad.addColorStop(0.5, palette.rim + '66');
-      grad.addColorStop(1, palette.bg + 'DD');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(0, height * (0.34 + p * 0.14));
-      ctx.lineTo(width, height * (0.5 + p * 0.12));
-      ctx.lineTo(width, height);
-      ctx.lineTo(0, height);
-      ctx.closePath();
-      ctx.fill();
-    }
-  } else if (motif === 4) {
-    // Fluid Aurora Mesh Gradient ribbons
-    const blobConfigs = [
-      { x: 0.25, y: 0.58, r: 0.65, c: palette.glow },
-      { x: 0.78, y: 0.72, r: 0.62, c: palette.accent },
-      { x: 0.48, y: 0.85, r: 0.58, c: palette.rim },
-    ];
-    for (const blob of blobConfigs) {
-      const bx = width * (blob.x + (rng() - 0.5) * 0.14);
-      const by = height * (blob.y + (rng() - 0.5) * 0.1);
-      const g = ctx.createRadialGradient(bx, by, 0, bx, by, width * blob.r);
-      g.addColorStop(0, blob.c + 'B8');
-      g.addColorStop(0.48, blob.c + '44');
+  if (style === 'aurora-mesh') {
+    // 1. Aurora Mesh Gradients: flowing multi-lobe silk aurora ribbons & atmospheric color clouds
+    const lobeCount = 5;
+    for (let i = 0; i < lobeCount; i++) {
+      const lx = width * (0.12 + rng() * 0.76);
+      const ly = height * (0.34 + rng() * 0.56);
+      const lr = width * (0.45 + rng() * 0.48);
+      const c = i % 3 === 0 ? palette.glow : i % 3 === 1 ? palette.accent : palette.rim;
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
+      g.addColorStop(0, c + 'B5');
+      g.addColorStop(0.45, c + '48');
       g.addColorStop(1, 'transparent');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, width, height);
     }
-  } else if (motif === 5) {
-    // Minimalist Alpine Ridges & Horizon Mist
-    const sunY = height * 0.48;
-    const sunGrad = ctx.createRadialGradient(width * 0.5, sunY, 0, width * 0.5, sunY, width * 0.7);
-    sunGrad.addColorStop(0, palette.accent + '88');
-    sunGrad.addColorStop(0.5, palette.glow + '33');
-    sunGrad.addColorStop(1, 'transparent');
-    ctx.fillStyle = sunGrad;
+
+    // Sweeping luminous aurora curtains
+    ctx.globalCompositeOperation = 'screen';
+    for (let ribbon = 0; ribbon < 4; ribbon++) {
+      const yStart = height * (0.36 + ribbon * 0.12 + (rng() - 0.5) * 0.05);
+      const ribbonGrad = ctx.createLinearGradient(0, yStart - height * 0.14, width, yStart + height * 0.2);
+      ribbonGrad.addColorStop(0, palette.bg + '00');
+      ribbonGrad.addColorStop(0.35, (ribbon % 2 === 0 ? palette.glow : palette.accent) + '75');
+      ribbonGrad.addColorStop(0.7, (ribbon % 2 === 0 ? palette.accent : palette.glow) + '45');
+      ribbonGrad.addColorStop(1, palette.bg + '00');
+
+      ctx.fillStyle = ribbonGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, yStart + height * 0.18);
+      ctx.bezierCurveTo(
+        width * (0.22 + rng() * 0.14),
+        yStart - height * (0.1 + rng() * 0.08),
+        width * (0.62 + rng() * 0.14),
+        yStart + height * (0.1 + rng() * 0.07),
+        width,
+        yStart - height * 0.04
+      );
+      ctx.lineTo(width, yStart + height * 0.22);
+      ctx.bezierCurveTo(
+        width * 0.65,
+        yStart + height * 0.28,
+        width * 0.3,
+        yStart + height * 0.05,
+        0,
+        yStart + height * 0.3
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  } else if (style === 'topographic-contour') {
+    // 2. Topographic Contour Lines: seeded 2D elevation waves & glowing ridge isolines
+    const glowX = width * (0.3 + rng() * 0.4);
+    const glowY = height * (0.52 + rng() * 0.24);
+    const valleyGlow = ctx.createRadialGradient(glowX, glowY, 0, glowX, glowY, width * 0.85);
+    valleyGlow.addColorStop(0, palette.glow + '55');
+    valleyGlow.addColorStop(0.55, palette.rim + '26');
+    valleyGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = valleyGlow;
     ctx.fillRect(0, 0, width, height);
 
-    for (let ridge = 0; ridge < 4; ridge++) {
-      const baseY = height * (0.56 + ridge * 0.1);
-      ctx.fillStyle = ridge === 3 ? palette.bg : ridge % 2 === 0 ? palette.rim + 'E0' : palette.mid + 'EC';
+    const freq1 = 0.0042 + rng() * 0.0025;
+    const freq2 = 0.0085 + rng() * 0.004;
+    const phase1 = rng() * Math.PI * 2;
+    const phase2 = rng() * Math.PI * 2;
+    const ridgeTilt = (rng() - 0.5) * 0.22;
+    const lineCount = 26;
+
+    for (let l = 0; l < lineCount; l++) {
+      const norm = l / (lineCount - 1);
+      const baseY = height * (0.18 + norm * 0.78);
+      const isMajor = l % 4 === 0;
+      const isHero = l === Math.floor(lineCount * 0.55) || l === Math.floor(lineCount * 0.65);
+
+      ctx.strokeStyle = isHero
+        ? palette.accent + 'CC'
+        : isMajor
+          ? palette.glow + '8A'
+          : palette.accent + '32';
+      ctx.lineWidth = isHero
+        ? Math.max(2.2, width * 0.0038)
+        : isMajor
+          ? Math.max(1.4, width * 0.0022)
+          : Math.max(0.85, width * 0.0012);
+
+      ctx.beginPath();
+      const samples = 48;
+      for (let s = 0; s <= samples; s++) {
+        const px = (width / samples) * s;
+        const elev =
+          Math.sin(px * freq1 + phase1 + norm * 3.8) * (height * 0.036) +
+          Math.cos(px * freq2 + phase2 - norm * 5.2) * (height * 0.018) +
+          Math.sin((px - width * 0.5) * 0.003 + norm * 7.1) * (height * 0.014);
+        const py = baseY + elev + (px - width * 0.5) * ridgeTilt;
+        if (s === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    // Seeded concentric summit rings
+    const summitCount = 2;
+    for (let sc = 0; sc < summitCount; sc++) {
+      const cx = width * (0.28 + sc * 0.44 + (rng() - 0.5) * 0.14);
+      const cy = height * (0.48 + sc * 0.22 + (rng() - 0.5) * 0.08);
+      for (let r = 1; r <= 6; r++) {
+        ctx.strokeStyle = r === 2 ? palette.accent + 'AA' : palette.glow + '40';
+        ctx.lineWidth = r === 2 ? Math.max(1.8, width * 0.0028) : Math.max(0.9, width * 0.0014);
+        ctx.beginPath();
+        ctx.ellipse(
+          cx,
+          cy,
+          width * (0.045 * r + 0.02),
+          width * (0.032 * r + 0.014),
+          (rng() - 0.5) * 0.6,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      }
+    }
+  } else if (style === 'glass-refraction') {
+    // 3. Glass Refraction Prisms: translucent crystal shards, caustic light beams & chromatic rim highlights
+    const causticX = width * (0.35 + rng() * 0.3);
+    const causticY = height * (0.5 + rng() * 0.18);
+    const caustic = ctx.createRadialGradient(causticX, causticY, 0, causticX, causticY, width * 0.78);
+    caustic.addColorStop(0, palette.accent + 'CC');
+    caustic.addColorStop(0.35, palette.glow + '6E');
+    caustic.addColorStop(0.75, palette.rim + '28');
+    caustic.addColorStop(1, 'transparent');
+    ctx.fillStyle = caustic;
+    ctx.fillRect(0, 0, width, height);
+
+    // Angled frosted glass prism slabs
+    const slabCount = 6;
+    const tilt = -0.35 + rng() * 0.7;
+    for (let i = 0; i < slabCount; i++) {
+      const sx = width * (-0.1 + i * 0.2 + (rng() - 0.5) * 0.08);
+      const sy = height * (0.22 + (i % 3) * 0.16);
+      const sw = width * (0.22 + rng() * 0.18);
+      const sh = height * (0.55 + rng() * 0.25);
+
+      ctx.save();
+      ctx.translate(sx + sw * 0.5, sy + sh * 0.5);
+      ctx.rotate(tilt + (rng() - 0.5) * 0.14);
+
+      const prismGrad = ctx.createLinearGradient(-sw * 0.5, -sh * 0.5, sw * 0.5, sh * 0.5);
+      prismGrad.addColorStop(0, (i % 2 === 0 ? palette.accent : palette.glow) + '44');
+      prismGrad.addColorStop(0.42, 'rgba(255,255,255,0.12)');
+      prismGrad.addColorStop(0.68, palette.mid + '70');
+      prismGrad.addColorStop(1, palette.bg + 'BB');
+
+      ctx.fillStyle = prismGrad;
+      ctx.beginPath();
+      ctx.roundRect(-sw * 0.5, -sh * 0.5, sw, sh, Math.max(12, width * 0.025));
+      ctx.fill();
+
+      // Specular glass edge highlight + subtle chromatic rim
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = Math.max(1.2, width * 0.0022);
+      ctx.stroke();
+
+      ctx.strokeStyle = (i % 2 === 0 ? palette.glow : palette.accent) + '90';
+      ctx.lineWidth = Math.max(1, width * 0.0018);
+      ctx.beginPath();
+      ctx.moveTo(-sw * 0.46, -sh * 0.44);
+      ctx.lineTo(-sw * 0.46, sh * 0.44);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  } else if (style === 'mountain-silhouettes') {
+    // 4. Minimalist Mountain Silhouettes: layered alpine ridges, atmospheric mist & twilight moon/sun
+    const orbX = width * (0.28 + rng() * 0.44);
+    const orbY = height * (0.34 + rng() * 0.12);
+    const skyGlow = ctx.createRadialGradient(orbX, orbY, 0, orbX, orbY, width * 0.85);
+    skyGlow.addColorStop(0, palette.accent + 'AA');
+    skyGlow.addColorStop(0.32, palette.glow + '55');
+    skyGlow.addColorStop(0.7, palette.rim + '20');
+    skyGlow.addColorStop(1, 'transparent');
+    ctx.fillStyle = skyGlow;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle twilight sun / moon disc
+    ctx.fillStyle = palette.accent + 'D8';
+    ctx.beginPath();
+    ctx.arc(orbX, orbY, width * (0.055 + rng() * 0.03), 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5 atmospheric mountain silhouette planes from distant mist to obsidian foreground
+    const ridgeColors = [
+      palette.glow + '40',
+      palette.rim + 'A8',
+      palette.mid + 'D8',
+      palette.bg + 'E6',
+      palette.bg,
+    ];
+    for (let r = 0; r < ridgeColors.length; r++) {
+      const baseY = height * (0.49 + r * 0.095);
+      const peakAmp = height * (0.085 - r * 0.009);
+      const segs = 12 + r * 2;
+
+      ctx.fillStyle = ridgeColors[r];
       ctx.beginPath();
       ctx.moveTo(0, height);
-      ctx.lineTo(0, baseY);
-      const steps = 6;
-      for (let s = 1; s <= steps; s++) {
-        const px = (width / steps) * s;
-        const py = baseY + (rng() - 0.5) * height * 0.08 - (s === 3 ? height * 0.04 : 0);
-        ctx.lineTo(px, py);
+      ctx.lineTo(0, baseY + (rng() - 0.5) * peakAmp * 0.5);
+
+      let prevY = baseY;
+      for (let s = 1; s <= segs; s++) {
+        const px = (width / segs) * s;
+        const ridgeWave =
+          Math.sin(s * (0.75 + r * 0.25) + rng() * 1.4) * peakAmp * 0.65 +
+          (rng() - 0.5) * peakAmp * 0.85;
+        const py = Math.min(height * 0.94, baseY + ridgeWave);
+        const cpX = px - width / segs / 2;
+        ctx.quadraticCurveTo(cpX, (prevY + py) * 0.5 - peakAmp * 0.12, px, py);
+        prevY = py;
       }
       ctx.lineTo(width, height);
       ctx.closePath();
       ctx.fill();
+
+      // Atmospheric mist band between ridges
+      if (r < ridgeColors.length - 1) {
+        const mistGrad = ctx.createLinearGradient(0, baseY - height * 0.04, 0, baseY + height * 0.08);
+        mistGrad.addColorStop(0, 'transparent');
+        mistGrad.addColorStop(0.5, palette.accent + '1E');
+        mistGrad.addColorStop(1, 'transparent');
+        ctx.fillStyle = mistGrad;
+        ctx.fillRect(0, baseY - height * 0.04, width, height * 0.12);
+      }
     }
-  } else if (motif === 6) {
-    // Deep Cosmos Ringed Planet & Starfield
-    for (let s = 0; s < 140; s++) {
+  } else if (style === 'geometric-brutalism') {
+    // 5. Geometric Brutalism: architectural concrete monoliths, angled skylight shafts & deep shadow planes
+    const slitX = width * (0.34 + rng() * 0.32);
+    const slitW = width * (0.045 + rng() * 0.045);
+
+    // Dramatic diagonal skylight shaft cutting through obsidian concrete
+    const shaftGrad = ctx.createLinearGradient(slitX, 0, slitX + width * 0.28, height * 0.95);
+    shaftGrad.addColorStop(0, palette.accent + 'CC');
+    shaftGrad.addColorStop(0.45, palette.glow + '66');
+    shaftGrad.addColorStop(1, 'transparent');
+    ctx.fillStyle = shaftGrad;
+    ctx.beginPath();
+    ctx.moveTo(slitX, height * 0.14);
+    ctx.lineTo(slitX + slitW, height * 0.14);
+    ctx.lineTo(slitX + slitW + width * 0.34, height);
+    ctx.lineTo(slitX + width * 0.12, height);
+    ctx.closePath();
+    ctx.fill();
+
+    // Monolithic brutalist geometric blocks with architectural bevels
+    const blockCount = 5;
+    for (let b = 0; b < blockCount; b++) {
+      const bx = width * (b % 2 === 0 ? -0.05 + rng() * 0.35 : 0.42 + rng() * 0.35);
+      const by = height * (0.28 + b * 0.12 + (rng() - 0.5) * 0.04);
+      const bw = width * (0.34 + rng() * 0.34);
+      const bh = height * (0.22 + rng() * 0.28);
+
+      const blockGrad = ctx.createLinearGradient(bx, by, bx + bw, by + bh);
+      blockGrad.addColorStop(0, b % 2 === 0 ? palette.rim : palette.mid);
+      blockGrad.addColorStop(0.55, palette.bg + 'F2');
+      blockGrad.addColorStop(1, '#000000');
+
+      ctx.fillStyle = blockGrad;
+      ctx.fillRect(bx, by, bw, bh);
+
+      // Crisp architectural highlight edge
+      ctx.strokeStyle = b === 2 ? palette.accent + 'AA' : 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = Math.max(1.2, width * 0.0022);
+      ctx.strokeRect(bx, by, bw, bh);
+    }
+
+    // Minimalist brutalist arch/circle cutout accent
+    const archX = width * (0.32 + rng() * 0.36);
+    const archY = height * (0.58 + rng() * 0.14);
+    ctx.strokeStyle = palette.accent + '88';
+    ctx.lineWidth = Math.max(2, width * 0.0036);
+    ctx.beginPath();
+    ctx.arc(archX, archY, width * 0.17, 0, Math.PI * 2);
+    ctx.stroke();
+  } else {
+    // 6. Celestial Eclipse Rings: deep starfield cosmos, eclipsed dark sphere, blazing corona & tilted orbital rings
+    for (let s = 0; s < 170; s++) {
       const sx = rng() * width;
-      const sy = rng() * height * 0.85;
-      const sr = 0.6 + rng() * 1.4;
-      ctx.fillStyle = `rgba(255,255,255,${0.2 + rng() * 0.65})`;
+      const sy = rng() * height * 0.92;
+      const sr = 0.55 + rng() * 1.45;
+      const alpha = 0.18 + rng() * 0.72;
+      ctx.fillStyle = s % 11 === 0 ? palette.accent + 'CC' : `rgba(255,255,255,${alpha.toFixed(2)})`;
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
       ctx.fill();
     }
-    const px = width * 0.5;
-    const py = height * 0.62;
-    const nebula = ctx.createRadialGradient(px, py, width * 0.08, px, py, width * 0.7);
-    nebula.addColorStop(0, palette.glow + '99');
-    nebula.addColorStop(0.5, palette.accent + '33');
-    nebula.addColorStop(1, 'transparent');
-    ctx.fillStyle = nebula;
+
+    const cx = width * (0.46 + (rng() - 0.5) * 0.14);
+    const cy = height * (0.54 + (rng() - 0.5) * 0.12);
+    const sphereR = width * (0.19 + rng() * 0.05);
+    const flareAngle = -0.65 + rng() * 1.3;
+    const flareX = cx + Math.cos(flareAngle) * sphereR * 0.92;
+    const flareY = cy + Math.sin(flareAngle) * sphereR * 0.92;
+
+    // Outer corona nebula glow
+    const corona = ctx.createRadialGradient(cx, cy, sphereR * 0.78, cx, cy, width * 0.74);
+    corona.addColorStop(0, palette.accent + 'DD');
+    corona.addColorStop(0.26, palette.glow + '66');
+    corona.addColorStop(0.62, palette.rim + '22');
+    corona.addColorStop(1, 'transparent');
+    ctx.fillStyle = corona;
     ctx.fillRect(0, 0, width, height);
 
-    ctx.fillStyle = palette.bg;
+    // Back half of tilted orbital rings
+    const ringTilt = -0.35 + rng() * 0.7;
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ringTilt);
+    ctx.strokeStyle = palette.glow + '75';
+    ctx.lineWidth = Math.max(2, width * 0.005);
     ctx.beginPath();
-    ctx.arc(px, py, width * 0.2, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, sphereR * 2.05, sphereR * 0.44, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = palette.accent + '45';
+    ctx.lineWidth = Math.max(1.2, width * 0.0024);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sphereR * 2.45, sphereR * 0.54, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // True-black eclipsed planet sphere
+    ctx.fillStyle = palette.bg === '#000000' ? '#000000' : palette.bg;
+    ctx.beginPath();
+    ctx.arc(cx, cy, sphereR, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = palette.accent + 'AA';
-    ctx.lineWidth = Math.max(2, width * 0.006);
+    // Rim corona crescent highlight
+    ctx.strokeStyle = palette.accent + 'D8';
+    ctx.lineWidth = Math.max(2, width * 0.004);
     ctx.beginPath();
-    ctx.ellipse(px, py, width * 0.36, width * 0.085, -0.22, 0, Math.PI * 2);
+    ctx.arc(cx, cy, sphereR + 1, flareAngle - 1.15, flareAngle + 1.15);
     ctx.stroke();
-  } else {
-    // Cyberpunk Neon Horizon & Perspective Grid
-    const horizonY = height * 0.56;
-    const glow = ctx.createRadialGradient(width * 0.5, horizonY, 0, width * 0.5, horizonY, width * 0.65);
-    glow.addColorStop(0, palette.accent + 'CC');
-    glow.addColorStop(0.45, palette.glow + '55');
-    glow.addColorStop(1, 'transparent');
-    ctx.fillStyle = glow;
+
+    // Diamond-ring eclipse flare
+    const flareGrad = ctx.createRadialGradient(flareX, flareY, 0, flareX, flareY, sphereR * 0.78);
+    flareGrad.addColorStop(0, '#FFFFFFE8');
+    flareGrad.addColorStop(0.25, palette.accent + 'BB');
+    flareGrad.addColorStop(0.6, palette.glow + '33');
+    flareGrad.addColorStop(1, 'transparent');
+    ctx.fillStyle = flareGrad;
     ctx.fillRect(0, 0, width, height);
 
+    // Front half of tilted orbital rings
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ringTilt);
+    ctx.strokeStyle = palette.accent + 'C8';
+    ctx.lineWidth = Math.max(2.2, width * 0.0055);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sphereR * 2.05, sphereR * 0.44, 0, 0, Math.PI);
+    ctx.stroke();
     ctx.strokeStyle = palette.glow + '55';
-    ctx.lineWidth = 1.5;
-    for (let i = -5; i <= 5; i++) {
-      ctx.beginPath();
-      ctx.moveTo(width * 0.5 + i * width * 0.04, horizonY);
-      ctx.lineTo(width * 0.5 + i * width * 0.28, height);
-      ctx.stroke();
-    }
-    for (let row = 1; row <= 7; row++) {
-      const t = (row / 7) ** 1.65;
-      const y = horizonY + t * (height - horizonY);
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
-      ctx.stroke();
-    }
+    ctx.lineWidth = Math.max(1.2, width * 0.0024);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, sphereR * 2.45, sphereR * 0.54, 0, 0, Math.PI);
+    ctx.stroke();
+    ctx.restore();
   }
+
   ctx.restore();
 
-  // Delicate film grain so gradients never band on OLED displays
+  // Delicate OLED-safe film grain so gradients stay velvety without banding
   ctx.save();
-  for (let i = 0; i < 1400; i++) {
+  for (let i = 0; i < 1500; i++) {
     const x = rng() * width;
     const y = rng() * height;
-    const size = 1 + rng() * 1.6;
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.04)';
+    const size = 1 + rng() * 1.5;
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.03)' : 'rgba(0,0,0,0.038)';
     ctx.fillRect(x, y, size, size);
   }
   ctx.restore();
@@ -992,16 +1204,19 @@ function mapAssetToPinItem(
 }
 
 /**
- * Generates a rich, cross-category client-side Discover catalog (40+ high-res vertical wallpapers)
- * spanning AMOLED Dark 4K, Cyberpunk Neon, 3D Liquid Glass, Minimalist Nature,
- * Abstract Gradients, Space, Architecture, and more.
- * Shuffled per sessionSeed via Fisher-Yates, with seen wallpapers pushed lower.
+ * Generates a fresh, non-repetitive client-side Discover catalog combining:
+ * - 24 curated offline local portrait assets
+ * - 24 uniquely seeded procedural 4K HTML5 Canvas wallpapers across all 6 distinct art styles
+ *   (Aurora Mesh Gradients, Topographic Contour Lines, Glass Refraction Prisms,
+ *    Minimalist Mountain Silhouettes, Geometric Brutalism, Celestial Eclipse Rings)
+ * Shuffled per sessionSeed via Fisher-Yates, with seen wallpapers deprioritized.
  */
 export function generateDiscoverCatalogPins(
   sessionSeed: number = createSessionSeed(),
   seenIds?: ReadonlySet<string> | null
 ): PinItem[] {
-  const pins: PinItem[] = CURATED_PORTRAIT_ASSETS.map((asset) => mapAssetToPinItem(asset));
+  const curatedPins: PinItem[] = CURATED_PORTRAIT_ASSETS.map((asset) => mapAssetToPinItem(asset));
+  const proceduralPins: PinItem[] = [];
 
   const verticalResolutions: Array<[number, number, number, number]> = [
     [1080, 1920, 2160, 3840], // 9:16 4K
@@ -1009,41 +1224,37 @@ export function generateDiscoverCatalogPins(
     [1080, 2400, 1440, 3200], // 9:20 2K+
   ];
 
-  // Add 18 freshly seeded studio-crafted vertical wallpapers distributed evenly across all categories
+  // Generate 24 uniquely seeded procedural 4K wallpapers spanning all 6 styles and categories
   if (typeof document !== 'undefined') {
-    const rng = createSeededRng(sessionSeed ^ 0x517cc1b7);
+    const seedTag = (sessionSeed >>> 0).toString(36).slice(0, 6);
     const featuredCategoryOrder = fisherYatesShuffle(WALLPAPER_CATEGORIES, sessionSeed ^ 0xa5a5a5a5);
+    const styleOrder = fisherYatesShuffle(PROCEDURAL_ART_STYLES, sessionSeed ^ 0x3c6ef372);
 
     featuredCategoryOrder.forEach((cat, catIdx) => {
-      // Pick 2 distinct palettes per category dynamically using the session seed
       const shuffledPalettes = fisherYatesShuffle(
         cat.palettes,
         (sessionSeed + catIdx * 131) >>> 0
       ).slice(0, 2);
 
       shuffledPalettes.forEach((palette, pIdx) => {
-        const resTuple =
-          verticalResolutions[(catIdx + pIdx) % verticalResolutions.length];
+        const resTuple = verticalResolutions[(catIdx + pIdx) % verticalResolutions.length];
         const [renderW, renderH, metaW, metaH] = resTuple;
-        const variantIdx = (catIdx * 3 + pIdx + Math.floor(rng() * 8)) % 8;
+        const styleDef = styleOrder[(catIdx * 2 + pIdx) % styleOrder.length];
+        const itemSeed = (sessionSeed ^ Math.imul(catIdx * 31 + pIdx + 1, 2654435761)) >>> 0;
+
         const dataUrl = renderCuratedEditorialWallpaper(
           Math.round(renderW * 0.62),
           Math.round(renderH * 0.62),
           palette,
-          variantIdx,
-          sessionSeed + catIdx * 977 + pIdx * 313
+          styleDef.id,
+          itemSeed
         );
         if (!dataUrl) return;
 
-        const paletteKey = palette.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, '')
-          .slice(0, 24);
-        const pinId = `studio-edition-${cat.id}-${paletteKey}`;
-        const pinTitle = `${palette.title} — ${cat.label}`;
+        const pinId = `proc-${styleDef.id}-${cat.id}-${seedTag}-${catIdx}-${pIdx}`;
+        const pinTitle = `${palette.title} · ${styleDef.label}`;
 
-        pins.push({
+        proceduralPins.push({
           id: pinId,
           title: pinTitle,
           imageUrl: dataUrl,
@@ -1053,12 +1264,12 @@ export function generateDiscoverCatalogPins(
           dominantColor: palette.bg,
           sourceUrl: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(cat.query)}`,
           isHdOriginal: true,
-          tags: [...palette.tags, '4k', 'mobile'],
+          tags: Array.from(new Set([...palette.tags, styleDef.tag, '4k', 'mobile'])),
           category: cat.id,
           isAmoled: Boolean(cat.isAmoled || palette.bg === '#000000'),
           amoledBlackPercent: palette.amoledPct,
-          popularityScore: 86 + ((catIdx + pIdx) % 11),
-          createdAt: CATALOG_EPOCH_BASE + (42 - catIdx - pIdx) * 1800_000,
+          popularityScore: 86 + ((catIdx + pIdx) % 12),
+          createdAt: Date.now() - (catIdx * 2 + pIdx) * 60_000,
           dualPair: createSynthesizedDualPair(
             pinId,
             pinTitle,
@@ -1073,13 +1284,26 @@ export function generateDiscoverCatalogPins(
     });
   }
 
-  const shuffled = fisherYatesShuffle(pins, sessionSeed);
-  return deprioritizeSeenPins(shuffled, seenIds);
+  // Interleave fresh procedural 4K editions with curated local photography, then shuffle & deprioritize seen
+  const shuffledProcedural = fisherYatesShuffle(proceduralPins, sessionSeed ^ 0x7f4a7c15);
+  const shuffledCurated = deprioritizeSeenPins(
+    fisherYatesShuffle(curatedPins, sessionSeed ^ 0x1b873593),
+    seenIds
+  );
+
+  const combined: PinItem[] = [];
+  const maxLen = Math.max(shuffledProcedural.length, shuffledCurated.length);
+  for (let i = 0; i < maxLen; i++) {
+    if (i < shuffledProcedural.length) combined.push(shuffledProcedural[i]);
+    if (i < shuffledCurated.length) combined.push(shuffledCurated[i]);
+  }
+
+  return deprioritizeSeenPins(combined, seenIds);
 }
 
 /**
- * Generates an additional paginated batch (15 distinct vertical wallpapers) for infinite scroll
- * when live endpoints reach their cursor end, are rate-limited, or the app is offline.
+ * Generates an additional paginated batch (18 distinct procedural 4K vertical wallpapers
+ * across all 6 styles) for infinite scroll when live feeds reach their cursor end or offline.
  */
 export function generateDiscoverCatalogPage(
   page: number,
@@ -1089,7 +1313,7 @@ export function generateDiscoverCatalogPage(
   if (typeof document === 'undefined' || page <= 1) return [];
 
   const pageSeed = (sessionSeed ^ Math.imul(page, 0x9e3779b9)) >>> 0;
-  const rng = createSeededRng(pageSeed);
+  const seedTag = pageSeed.toString(36).slice(0, 6);
   const verticalResolutions: Array<[number, number, number, number]> = [
     [1080, 1920, 2160, 3840],
     [1080, 2340, 1440, 3120],
@@ -1097,27 +1321,28 @@ export function generateDiscoverCatalogPage(
   ];
 
   const categories = fisherYatesShuffle(WALLPAPER_CATEGORIES, pageSeed ^ 0x243f6a88);
+  const styles = fisherYatesShuffle(PROCEDURAL_ART_STYLES, pageSeed ^ 0x6a09e667);
   const pins: PinItem[] = [];
 
-  for (let i = 0; i < 15; i++) {
+  for (let i = 0; i < 18; i++) {
     const cat = categories[i % categories.length];
     const paletteIdx = (page * 3 + Math.floor(i / categories.length) + i) % cat.palettes.length;
     const palette = cat.palettes[paletteIdx];
+    const styleDef = styles[i % styles.length];
     const [renderW, renderH, metaW, metaH] =
       verticalResolutions[(i + page) % verticalResolutions.length];
-    const variantIdx = (page * 5 + i + Math.floor(rng() * 8)) % 8;
 
     const dataUrl = renderCuratedEditorialWallpaper(
       Math.round(renderW * 0.6),
       Math.round(renderH * 0.6),
       palette,
-      variantIdx,
-      pageSeed + i * 1103
+      styleDef.id,
+      (pageSeed ^ Math.imul(i + 1, 1103515245)) >>> 0
     );
     if (!dataUrl) continue;
 
-    const pinId = `studio-page-${page}-${cat.id}-${paletteIdx}-${i}`;
-    const pinTitle = `${palette.title} · Edition ${page} — ${cat.label}`;
+    const pinId = `proc-page-${page}-${styleDef.id}-${cat.id}-${seedTag}-${i}`;
+    const pinTitle = `${palette.title} · ${styleDef.label}`;
 
     pins.push({
       id: pinId,
@@ -1129,12 +1354,12 @@ export function generateDiscoverCatalogPage(
       dominantColor: palette.bg,
       sourceUrl: `https://www.pinterest.com/search/pins/?q=${encodeURIComponent(cat.query)}`,
       isHdOriginal: true,
-      tags: [...palette.tags, '4k', 'mobile'],
+      tags: Array.from(new Set([...palette.tags, styleDef.tag, '4k', 'mobile'])),
       category: cat.id,
       isAmoled: Boolean(cat.isAmoled || palette.bg === '#000000'),
       amoledBlackPercent: palette.amoledPct,
-      popularityScore: 80 + ((page + i) % 16),
-      createdAt: CATALOG_EPOCH_BASE + (100 - page * 12 - i) * 900_000,
+      popularityScore: 82 + ((page + i) % 15),
+      createdAt: Date.now() - (page * 18 + i) * 60_000,
       dualPair:
         i % 4 === 0
           ? createSynthesizedDualPair(

@@ -352,10 +352,109 @@ async function fetchRedditDirectlyFromBrowser(
   };
 }
 
+// Cache URL verification results in-memory so scrolling & refreshes stay instant
+const IMAGE_LOAD_VERIFICATION_CACHE = new Map<string, boolean>();
+const MAX_VERIFICATION_CACHE = 400;
+
+function rememberVerification(url: string, ok: boolean): void {
+  if (IMAGE_LOAD_VERIFICATION_CACHE.size >= MAX_VERIFICATION_CACHE) {
+    const oldest = IMAGE_LOAD_VERIFICATION_CACHE.keys().next().value;
+    if (oldest) IMAGE_LOAD_VERIFICATION_CACHE.delete(oldest);
+  }
+  IMAGE_LOAD_VERIFICATION_CACHE.set(url, ok);
+}
+
+/**
+ * Probes a single image URL in the browser to confirm it loads cleanly, isn't a tiny
+ * Reddit "image deleted" placeholder, and has a valid portrait wallpaper aspect ratio.
+ */
+function probePlayableImageUrl(url: string, timeoutMs = 2200): Promise<boolean> {
+  if (!url) return Promise.resolve(false);
+  if (IMAGE_LOAD_VERIFICATION_CACHE.has(url)) {
+    return Promise.resolve(Boolean(IMAGE_LOAD_VERIFICATION_CACHE.get(url)));
+  }
+  if (typeof Image === 'undefined' || typeof window === 'undefined') {
+    return Promise.resolve(true);
+  }
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      rememberVerification(url, ok);
+      resolve(ok);
+    };
+
+    const timer = window.setTimeout(() => finish(false), timeoutMs);
+
+    img.onload = () => {
+      const w = img.naturalWidth || 0;
+      const h = img.naturalHeight || 0;
+      // Reject Reddit's 130x60 "If you are looking for an image, it was probably deleted" stub
+      const isValidPortrait = w >= 220 && h >= 340 && w / Math.max(1, h) <= 0.85;
+      finish(isValidPortrait);
+    };
+    img.onerror = () => finish(false);
+    img.src = url;
+  });
+}
+
+/**
+ * Verifies live Reddit pins in bounded parallel batches so broken/CORS-blocked/deleted
+ * URLs are automatically skipped before reaching the feed.
+ */
+export async function verifyPlayableRedditPins(
+  pins: PinItem[],
+  options?: { maxVerified?: number; timeoutMs?: number; concurrency?: number }
+): Promise<PinItem[]> {
+  if (!pins.length || typeof Image === 'undefined') return pins;
+
+  const maxVerified = options?.maxVerified ?? 36;
+  const timeoutMs = options?.timeoutMs ?? 2100;
+  const concurrency = options?.concurrency ?? 10;
+  const candidates = pins.slice(0, Math.min(pins.length, maxVerified + 16));
+  const verified: PinItem[] = [];
+
+  for (let i = 0; i < candidates.length && verified.length < maxVerified; i += concurrency) {
+    const slice = candidates.slice(i, i + concurrency);
+    const checks = await Promise.all(
+      slice.map(async (pin) => {
+        const thumbUrl = pin.fallbackUrl || pin.imageUrl;
+        const thumbOk = await probePlayableImageUrl(thumbUrl, timeoutMs);
+        if (thumbOk) return pin;
+
+        if (pin.imageUrl && pin.imageUrl !== thumbUrl) {
+          const fullOk = await probePlayableImageUrl(pin.imageUrl, timeoutMs);
+          if (fullOk) {
+            return { ...pin, fallbackUrl: pin.imageUrl };
+          }
+        }
+        return null;
+      })
+    );
+
+    for (const validPin of checks) {
+      if (validPin && verified.length < maxVerified) {
+        verified.push(validPin);
+      }
+    }
+  }
+
+  return verified;
+}
+
 /**
  * Fetches live high-resolution vertical wallpapers from zero-key public Reddit JSON feeds
- * (r/Amoledbackgrounds, r/Verticalwallpapers, r/MobileWallpaper, r/iWallpaper).
- * Tries same-origin /api/reddit first (CORS-free), then falls back to direct browser JSON fetch.
+ * (r/Amoledbackgrounds, r/Verticalwallpapers, r/MobileWallpaper, r/iWallpaper), with
+ * automatic client-side image load/CORS verification so broken links are skipped.
  */
 export async function fetchLiveRedditWallpapers(options?: {
   subs?: readonly string[];
@@ -363,6 +462,7 @@ export async function fetchLiveRedditWallpapers(options?: {
   afters?: Record<string, string | null>;
   limit?: number;
   timeoutMs?: number;
+  verifyImages?: boolean;
   signal?: AbortSignal;
 }): Promise<RedditFeedResult> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
@@ -372,13 +472,28 @@ export async function fetchLiveRedditWallpapers(options?: {
   const subs = options?.subs?.length ? options.subs : REDDIT_DISCOVER_SUBREDDITS;
   const listing: RedditListing = options?.listing || 'hot';
   const limit = options?.limit ?? 50;
-  const timeoutMs = options?.timeoutMs ?? 4200;
+  const timeoutMs = options?.timeoutMs ?? 4500;
+  const shouldVerify = options?.verifyImages ?? true;
 
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   const onParentAbort = () => controller.abort();
   options?.signal?.addEventListener('abort', onParentAbort);
+
+  const finalizeResult = async (raw: RedditFeedResult): Promise<RedditFeedResult> => {
+    if (!shouldVerify || raw.pins.length === 0) return raw;
+    const verifiedPins = await verifyPlayableRedditPins(raw.pins, {
+      maxVerified: 32,
+      timeoutMs: 2000,
+      concurrency: 10,
+    });
+    return {
+      ...raw,
+      pins: verifiedPins,
+      source: verifiedPins.length > 0 ? raw.source : 'none',
+    };
+  };
 
   try {
     // 1. Same-origin /api/reddit aggregator (avoids browser CORS/rate limits cleanly)
@@ -408,12 +523,12 @@ export async function fetchLiveRedditWallpapers(options?: {
           const hasMoreAfters = Object.values(nextAfters).some(
             (v) => typeof v === 'string' && v.length > 0
           );
-          return {
+          return await finalizeResult({
             pins: decorateRedditPins(payload.pins),
             nextAfters,
             hasMoreAfters,
             source: 'api-reddit',
-          };
+          });
         }
       }
     } catch {
@@ -425,13 +540,14 @@ export async function fetchLiveRedditWallpapers(options?: {
     }
 
     // 2. Direct browser zero-key fallback to public Reddit .json endpoints
-    return await fetchRedditDirectlyFromBrowser(
+    const directRes = await fetchRedditDirectlyFromBrowser(
       subs,
       listing,
       options?.afters,
       limit,
       controller.signal
     );
+    return await finalizeResult(directRes);
   } catch {
     return { pins: [], nextAfters: {}, hasMoreAfters: false, source: 'none' };
   } finally {
